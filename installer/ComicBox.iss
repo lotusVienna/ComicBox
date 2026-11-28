@@ -1,7 +1,7 @@
 #define MyAppName "ComicBox"
 #define MyAppVersion GetEnv("APP_VERSION")
 #if MyAppVersion == ""
-  #define MyAppVersion "0.2.12"
+  #define MyAppVersion "0.2.14"
 #endif
 #define MyAppPublisher "ComicBox"
 #define MyAppExeName "ComicBox.exe"
@@ -21,6 +21,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=yes
+ChangesAssociations=yes
 UninstallDisplayIcon={app}\ComicBox.exe
 SetupIconFile=..\assets\comicbox.ico
 
@@ -34,6 +35,15 @@ Name: "{autodesktop}\ComicBox"; Filename: "{app}\ComicBox.exe"; IconFilename: "{
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："
+Name: "cbzassoc"; Description: "将 CBZ 文件关联到 ComicBox（双击直接阅读）"; GroupDescription: "文件关联："
+
+[Registry]
+; Register ComicBox as an available CBZ handler. The optional task also makes it the default.
+Root: HKCR; Subkey: ".cbz\OpenWithProgids"; ValueType: string; ValueName: "ComicBox.CBZ"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "ComicBox.CBZ"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBZ 漫画"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "ComicBox.CBZ\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ComicBox.exe,0"
+Root: HKCR; Subkey: "ComicBox.CBZ\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBox.exe"" ""%1"""
+Root: HKCR; Subkey: ".cbz"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBZ"; Tasks: cbzassoc; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\ComicBox.exe"; Description: "启动 ComicBox"; Flags: postinstall nowait skipifsilent

@@ -21,7 +21,8 @@ def main():
     app.setApplicationName("ComicBox")
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
 
-    window = ComicReader()
+    cbz_arg = next((arg for arg in sys.argv[1:] if arg.lower().endswith(".cbz") and Path(arg).is_file()), None)
+    window = ComicReader(standalone_path=cbz_arg)
     window.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
     window.show()
 

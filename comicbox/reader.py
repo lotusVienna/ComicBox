@@ -100,6 +100,16 @@ class DoubleClickPageLabel(QLabel):
             return
         super().mouseDoubleClickEvent(event)
 
+    def wheelEvent(self, event):
+        # 静默快捷键：Ctrl + 鼠标滚轮只缩放当前页面，不进入快捷键设置菜单。
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta:
+                self.owner.adjust_image_zoom(delta)
+            event.accept()
+            return
+        self.owner.wheelEvent(event)
+
 
 class ThumbnailScrollArea(QScrollArea):
     """Horizontal thumbnail navigation without displaying a scrollbar."""
@@ -115,8 +125,10 @@ class ThumbnailScrollArea(QScrollArea):
 
 
 class ComicReader(QMainWindow):
-    def __init__(self):
+    def __init__(self, standalone_path: str | None = None):
         super().__init__()
+        self._standalone_mode = bool(standalone_path)
+        self._standalone_path = str(Path(standalone_path).resolve()) if standalone_path else None
         self.setWindowTitle("ComicBox")
         self.resize(1280, 850)
         self.archive_path: str | None = None
@@ -129,6 +141,8 @@ class ComicReader(QMainWindow):
         self._navigation_history: list[str] = []
         self._current_folder: str | None = None
         self._is_fullscreen = False
+        self._image_zoom_factor = 1.0
+        self._current_page_image: QImage | None = None
         self._slideshow_timer = QTimer(self)
         self._slideshow_timer.timeout.connect(self._slideshow_next)
         self._shortcut_actions: dict[str, QAction] = {}
@@ -158,8 +172,11 @@ class ComicReader(QMainWindow):
         self._pool.setMaxThreadCount(max(2, min(4, os.cpu_count() or 2)))
         self._load_recent()
         self._build_ui()
-        self._build_navigation_shortcuts()
-        self._refresh_recent()
+        if self._standalone_mode:
+            self._configure_standalone_reader()
+        else:
+            self._build_navigation_shortcuts()
+            self._refresh_recent()
 
     def _build_ui(self):
         """Build a simple three-level UI: library -> series -> reader."""
@@ -526,7 +543,7 @@ class ComicReader(QMainWindow):
         except Exception:
             return QPixmap()
 
-    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = ""):
+    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = "", context_target: str | None = None):
         card = QFrame()
         card.setFixedWidth(250)
         card.setStyleSheet("QFrame { background:#292e36; border:1px solid #39414c; border-radius:10px; } QFrame:hover { background:#343b46; border:1px solid #687587; }")
@@ -556,7 +573,74 @@ class ComicReader(QMainWindow):
             sub.setStyleSheet("font-size:11px;color:#929ba8;border:0;background:transparent;")
             layout.addWidget(sub)
         card.mousePressEvent = lambda event: callback() if event.button() == Qt.MouseButton.LeftButton else None
+        if context_target:
+            card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            card.customContextMenuRequested.connect(
+                lambda pos, target=context_target, widget=card: self._entry_context_menu(target, widget.mapToGlobal(pos))
+            )
+            for child in (image, name):
+                child.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                child.customContextMenuRequested.connect(
+                    lambda pos, target=context_target, widget=child: self._entry_context_menu(target, widget.mapToGlobal(pos))
+                )
         return card
+
+    def _entry_context_menu(self, target: str, global_pos):
+        """Context actions for a library folder or a CBZ volume entry."""
+        path = Path(target).resolve()
+        folder = str(path if path.is_dir() else path.parent)
+        menu = QMenu(self)
+        search = menu.addAction("搜索封面…")
+        upload = menu.addAction("手动上传封面…")
+        author = menu.addAction("填写作者信息…")
+        chosen = menu.exec(global_pos)
+        if chosen is search:
+            self._search_cover(folder)
+        elif chosen is upload:
+            self._upload_cover(folder)
+        elif chosen is author:
+            self._edit_author(folder)
+
+    def _edit_author(self, target: str | None = None):
+        folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
+        if not folder:
+            QMessageBox.information(self, "作者信息", "请先选择一个系列或漫画入口。")
+            return
+        record = self._library_data.setdefault("series", {}).setdefault(folder, {})
+        author, accepted = QInputDialog.getText(self, "作者信息", "作者 / 漫画家：", text=str(record.get("author", "")))
+        if not accepted:
+            return
+        record["author"] = author.strip()
+        self._save_library_data()
+        if self.series_root == folder:
+            self._show_series_page()
+        self._refresh_recent()
+
+    def _configure_standalone_reader(self):
+        """A minimal CBZ-only branch launched by Windows Explorer file association."""
+        self.setWindowTitle(f"ComicBox Reader - {Path(self._standalone_path).name}")
+        self.home_page.hide()
+        self.series_page.hide()
+        self.reader_home_button.hide()
+        self.sidebar_toggle_button.hide()
+        self.reader_settings_button.hide()
+        self.reader_title_label.setText(Path(self._standalone_path).stem)
+        self.volume_sidebar.hide()
+        self.reader_header.setStyleSheet("background:#202329;")
+        self.slideshow_button.setText("幻灯片  Space")
+        self.statusBar().hide()
+        self.stack.setCurrentWidget(self.reader_page)
+        # Quick-reader shortcuts are intentionally local to this isolated mode.
+        for key, callback in ((Qt.Key.Key_Space, self._toggle_slideshow),
+                              (Qt.Key.Key_Left, self.previous_page),
+                              (Qt.Key.Key_Right, self.next_page),
+                              (Qt.Key.Key_F11, self.toggle_fullscreen)):
+            action = QAction(self)
+            action.setShortcut(QKeySequence(key))
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            action.triggered.connect(callback)
+            self.addAction(action)
+        QTimer.singleShot(0, lambda: self.open_cbz(self._standalone_path))
 
     def _direct_cbz(self, folder: str | Path) -> list[Path]:
         path = Path(folder)
@@ -647,21 +731,24 @@ class ComicReader(QMainWindow):
         columns = max(1, min(5, max(1, self.home_scroll.viewport().width()) // 270))
         for index, folder in enumerate(folders):
             own_files = self._direct_cbz(folder)
+            author = self._library_data.get("series", {}).get(str(folder), {}).get("author", "")
+            author_line = f"\n作者：{author}" if author else ""
             if self.browse_mode == "B":
-                subtitle = f"{len(own_files)} 本漫画\n📁 {folder}"
+                subtitle = f"{len(own_files)} 本漫画{author_line}\n📁 {folder}"
             else:
                 child_count = sum(1 for child in folder.iterdir()
                                   if child.is_dir() and not child.name.startswith(".") and self._has_comics_recursive(child))
-                subtitle = f"{len(own_files)} 本漫画 · {child_count} 个子目录\n📁 {folder}"
+                subtitle = f"{len(own_files)} 本漫画 · {child_count} 个子目录{author_line}\n📁 {folder}"
             card = self._make_cover_card(folder.name, self._series_cover_pixmap(str(folder)),
-                                         lambda f=str(folder): self.open_folder(f), subtitle)
+                                         lambda f=str(folder): self.open_folder(f), subtitle, context_target=str(folder))
             self.home_grid.addWidget(card, index // columns, index % columns)
         self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)
 
     def _show_series_page(self):
         if not self.series_root:
             return
-        self.series_title_label.setText(Path(self.series_root).name)
+        author = self._series_record().get("author", "")
+        self.series_title_label.setText(Path(self.series_root).name + (f"  ·  作者：{author}" if author else ""))
         self._clear_grid(self.volume_grid)
         files = [p for p in self.series_items if Path(p).is_file() and Path(p).suffix.lower() == ".cbz"]
         columns = max(1, min(6, self.width() // 210))
@@ -669,7 +756,7 @@ class ComicReader(QMainWindow):
         for path in files:
             title = Path(path).stem
             cover = self._volume_cover_pixmap(path)
-            card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), "CBZ")
+            card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), "CBZ", context_target=path)
             self.volume_grid.addWidget(card, slot // columns, slot % columns)
             slot += 1
         if self.browse_mode in {"A", "C"}:
@@ -683,7 +770,7 @@ class ComicReader(QMainWindow):
                 child_files = self._direct_cbz(child)
                 subtitle = f"{len(child_files)} 本漫画 · 文件夹"
                 card = self._make_cover_card(child.name, self._series_cover_pixmap(str(child)),
-                                             lambda f=str(child): self.open_folder(f), subtitle)
+                                             lambda f=str(child): self.open_folder(f), subtitle, context_target=str(child))
                 self.volume_grid.addWidget(card, slot // columns, slot % columns)
                 slot += 1
         self.volume_grid.setRowStretch((slot + columns - 1) // columns, 1)
@@ -764,10 +851,8 @@ class ComicReader(QMainWindow):
         item = self.library_root_list.itemAt(position)
         if item is None:
             return
-        menu = QMenu(self)
-        placeholder = menu.addAction("功能完善中")
-        placeholder.setEnabled(False)
-        menu.exec(self.library_root_list.mapToGlobal(position))
+        target = item.data(Qt.ItemDataRole.UserRole)
+        self._entry_context_menu(target, self.library_root_list.mapToGlobal(position))
 
     def _go_back(self):
         if self.stack.currentWidget() != self.series_page:
@@ -892,7 +977,9 @@ class ComicReader(QMainWindow):
         if not self.pages or self.stack.currentWidget() != self.reader_page:
             self._slideshow_timer.stop()
             return
-        if self.page_index + 1 < len(self.pages):
+        if self._standalone_mode:
+            self.next_page()
+        elif self.page_index + 1 < len(self.pages):
             self.next_page()
         else:
             self._slideshow_timer.stop()
@@ -914,9 +1001,10 @@ class ComicReader(QMainWindow):
             return {}
         return self._library_data.setdefault("series", {}).setdefault(self.series_root, {})
 
-    def _search_cover(self):
-        if not self.series_root:
-            QMessageBox.information(self, "搜索封面", "请先打开一个系列文件夹。")
+    def _search_cover(self, target: str | None = None):
+        target_folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
+        if not target_folder:
+            QMessageBox.information(self, "搜索封面", "请先选择一个系列文件夹。")
             return
 
         dialog = QDialog(self)
@@ -924,7 +1012,7 @@ class ComicReader(QMainWindow):
         dialog.resize(760, 560)
         layout = QVBoxLayout(dialog)
         search_row = QHBoxLayout()
-        query_edit = QLineEdit(Path(self.series_root).name)
+        query_edit = QLineEdit(Path(target_folder).name)
         query_edit.setPlaceholderText("输入系列名称或封面关键词")
         search_button = QPushButton("搜索")
         search_row.addWidget(query_edit, 1)
@@ -1012,15 +1100,17 @@ class ComicReader(QMainWindow):
                     raise ValueError("下载内容不是有效图片")
                 cover_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "covers"
                 cover_dir.mkdir(parents=True, exist_ok=True)
-                target = cover_dir / (hashlib.sha256(self.series_root.encode("utf-8")).hexdigest() + ".jpg")
+                target = cover_dir / (hashlib.sha256(target_folder.encode("utf-8")).hexdigest() + ".jpg")
                 if not pixmap.save(str(target), "JPG", quality=94):
                     raise OSError("无法保存封面图片")
-                self._series_record()["cover"] = str(target)
-                self._series_record()["cover_source"] = "online"
-                self._series_record()["cover_credit"] = title
+                record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
+                record["cover"] = str(target)
+                record["cover_source"] = "online"
+                record["cover_credit"] = title
                 self._save_library_data()
+                if self.series_root == target_folder:
+                    self._show_series_page()
                 self._refresh_recent()
-                self._show_series_page()
                 dialog.accept()
             except Exception as exc:
                 QMessageBox.warning(dialog, "封面下载失败", str(exc))
@@ -1032,9 +1122,10 @@ class ComicReader(QMainWindow):
         search_images()
         dialog.exec()
 
-    def _upload_cover(self):
-        if not self.series_root:
-            QMessageBox.information(self, "上传封面", "请先打开一个系列文件夹。")
+    def _upload_cover(self, target: str | None = None):
+        target_folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
+        if not target_folder:
+            QMessageBox.information(self, "上传封面", "请先选择一个系列文件夹。")
             return
         path, _ = QFileDialog.getOpenFileName(self, "选择系列封面", "", "图片 (*.jpg *.jpeg *.png *.webp *.bmp)")
         if not path:
@@ -1043,13 +1134,15 @@ class ComicReader(QMainWindow):
             from shutil import copy2
             cover_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "covers"
             cover_dir.mkdir(parents=True, exist_ok=True)
-            target = cover_dir / (hashlib.sha256(self.series_root.encode("utf-8")).hexdigest() + Path(path).suffix.lower())
+            target = cover_dir / (hashlib.sha256(target_folder.encode("utf-8")).hexdigest() + Path(path).suffix.lower())
             copy2(path, target)
-            self._series_record()["cover"] = str(target)
-            self._series_record()["cover_source"] = "upload"
+            record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
+            record["cover"] = str(target)
+            record["cover_source"] = "upload"
             self._save_library_data()
+            if self.series_root == target_folder:
+                self._show_series_page()
             self._refresh_recent()
-            self._show_series_page()
         except Exception as exc:
             QMessageBox.warning(self, "封面导入失败", str(exc))
 
@@ -1176,10 +1269,11 @@ class ComicReader(QMainWindow):
         self.reader_title_label.setText(Path(path).stem)
         self._update_reader_volume_list()
         self.stack.setCurrentWidget(self.reader_page)
-        self._recent = [path] + [p for p in self._recent if p != path]
-        self._save_recent()
-        if not self.series_root:
-            self._refresh_recent()
+        if not self._standalone_mode:
+            self._recent = [path] + [p for p in self._recent if p != path]
+            self._save_recent()
+            if not self.series_root:
+                self._refresh_recent()
         self._show_page()
 
     def _load_pages(self, archive_path: str, pages: list[str]):
@@ -1326,6 +1420,8 @@ class ComicReader(QMainWindow):
     def _show_page(self):
         if not self.archive_path or not self.pages:
             return
+        self._image_zoom_factor = 1.0
+        self._current_page_image = None
         self._stop_animation()
         self.status.setText(f"  {Path(self.archive_path).name}    {self.page_index + 1} / {len(self.pages)}")
         if self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz":
@@ -1348,9 +1444,27 @@ class ComicReader(QMainWindow):
         QTimer.singleShot(0, self._load_visible_thumbnails)
 
     def _display_page_image(self, image: QImage):
+        self._current_page_image = image
+        self._render_current_page_image()
+
+    def _render_current_page_image(self):
+        image = self._current_page_image
+        if image is None or image.isNull():
+            return
+        base = image.size().scaled(
+            self.page_label.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        width = max(1, int(base.width() * self._image_zoom_factor))
+        height = max(1, int(base.height() * self._image_zoom_factor))
         self.page_label.setPixmap(QPixmap.fromImage(image).scaled(
-            self.page_label.size(), Qt.AspectRatioMode.KeepAspectRatio,
+            width, height, Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation))
+
+    def adjust_image_zoom(self, wheel_delta: int):
+        if self.stack.currentWidget() != self.reader_page or self._current_page_image is None:
+            return
+        steps = wheel_delta / 120.0
+        self._image_zoom_factor = max(0.25, min(5.0, self._image_zoom_factor * (1.15 ** steps)))
+        self._render_current_page_image()
 
     def _start_animation(self, raw: bytes, suffix: str):
         self._stop_animation()
@@ -1384,9 +1498,8 @@ class ComicReader(QMainWindow):
     def _display_pillow_frame_image(self, frame):
         qimage = QImage(frame.tobytes("raw", "RGBA"), frame.width, frame.height,
                         frame.width * 4, QImage.Format.Format_RGBA8888).copy()
-        self.page_label.setPixmap(QPixmap.fromImage(qimage).scaled(
-            self.page_label.size(), Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
+        self._current_page_image = qimage
+        self._render_current_page_image()
 
     def _advance_animation(self):
         if not self._animation_image:
@@ -1420,10 +1533,13 @@ class ComicReader(QMainWindow):
             self._animation_stream.close()
             self._animation_stream = None
         self.page_label.clear()
+        self._current_page_image = None
 
     def fit_page(self):
         if self._animation_image:
             self._display_pillow_frame()
+        elif self._current_page_image is not None:
+            self._render_current_page_image()
         elif self.page_index in self._page_cache:
             self._display_page_image(self._page_cache[self.page_index])
 
@@ -1435,6 +1551,9 @@ class ComicReader(QMainWindow):
     def next_page(self):
         if self.pages and self.page_index + 1 < len(self.pages):
             self.page_index += 1
+            self._show_page()
+        elif self._standalone_mode and self.pages:
+            self.page_index = 0
             self._show_page()
         elif self.pages and self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz" and self.series_root and self.series_mode == "continuous":
             try:

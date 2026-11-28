@@ -65,3 +65,14 @@ ISCC.exe installer\ComicBox.iss
 缩略图按需加载，不会在打开 CBZ 时同步解码全部图片。缓存目录位于 `%LOCALAPPDATA%\ComicBox\thumbnail_cache`。缓存键包含 CBZ 路径、文件大小、修改时间、成员路径和缩略图基准尺寸；漫画文件变化后会生成新的缓存项。
 
 大量图片和高分辨率动图仍需在目标 Windows 设备上用实际 CBZ 验收。当前开发环境未执行 Windows PyInstaller/Inno Setup 实机打包。
+
+
+## v0.2.8 系列管理
+
+- 打开父文件夹作为漫画系列，列出其中的 CBZ 文件与子系列文件夹。
+- 子文件夹可作为独立子系列进入。
+- 支持连续连载与独立 CBZ 两种模式；同一前缀、尾部数字连续的 CBZ 自动建议连续模式。
+- 每本 CBZ 单独保存阅读页码。
+- 系列列表支持拖放手动排序。
+- 支持按系列名称打开图片搜索，并上传保存选定封面。
+- 系列设置、封面路径、排序和阅读进度保存在用户 AppData\Roaming\ComicBox\library.json。

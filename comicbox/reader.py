@@ -91,6 +91,7 @@ class ImageWorker(QRunnable):
 class LibraryScanSignals(QObject):
     scanned = Signal(int, object)
     cover_ready = Signal(int, str, object)
+    progress = Signal(int, int, int, str)
     finished = Signal(int)
 
 
@@ -152,6 +153,8 @@ class LibraryScanWorker(QRunnable):
             result_roots = []
             entries = {}
             total_cbz = 0
+            recent_files = []
+            scanned_dirs = 0
             for root in self.roots:
                 root_path = Path(root)
                 if not root_path.is_dir():
@@ -159,12 +162,20 @@ class LibraryScanWorker(QRunnable):
                 cbz_by_dir: dict[str, list[str]] = {}
                 dirs_by_parent: dict[str, list[str]] = {}
                 for current, dirs, files in os.walk(root_path):
+                    scanned_dirs += 1
                     dirs[:] = sorted([d for d in dirs if not d.startswith('.')], key=natural_key)
                     current_path = str(Path(current).resolve())
                     dirs_by_parent[current_path] = [str((Path(current) / d).resolve()) for d in dirs]
                     cbzs = sorted([str((Path(current) / name).resolve()) for name in files if name.lower().endswith('.cbz')], key=lambda v: natural_key(Path(v).name))
                     if cbzs:
                         cbz_by_dir[current_path] = cbzs
+                        for cbz in cbzs:
+                            try:
+                                recent_files.append((os.path.getmtime(cbz), cbz))
+                            except OSError:
+                                pass
+                    if scanned_dirs == 1 or scanned_dirs % 25 == 0:
+                        self.signals.progress.emit(self.generation, scanned_dirs, len(recent_files), current_path)
                 total_cbz += sum(len(v) for v in cbz_by_dir.values())
                 if self.browse_mode == 'B':
                     for folder, cbzs in cbz_by_dir.items():
@@ -182,7 +193,8 @@ class LibraryScanWorker(QRunnable):
                 if self.browse_mode == 'B':
                     result_roots.append(str(root_path.resolve()))
             # Paint the library cards first; fetch each cover afterwards in the worker.
-            self.signals.scanned.emit(self.generation, {'roots': result_roots, 'entries': entries, 'total_cbz': total_cbz})
+            recent_files.sort(key=lambda item: item[0], reverse=True)
+            self.signals.scanned.emit(self.generation, {'roots': result_roots, 'entries': entries, 'total_cbz': total_cbz, 'recent_cbz': [path for _, path in recent_files[:30]], 'scanned_dirs': scanned_dirs})
             for folder, item in entries.items():
                 raw = self._cover(folder, item['own_files'])
                 if raw:
@@ -279,6 +291,10 @@ class ComicReader(QMainWindow):
         self._library_scan_running = False
         self._library_scan_worker = None
         self._library_cards = {}
+        self._scan_dialog = None
+        self._scan_dialog_label = None
+        self._scan_dialog_bar = None
+        self._scan_first_time = False
         self._load_recent()
         self._build_ui()
         if self._standalone_mode:
@@ -328,6 +344,11 @@ class ComicReader(QMainWindow):
         self.library_root_list = QListWidget()
         self.library_root_list.setMaximumHeight(220)
         self.library_root_list.itemClicked.connect(lambda item: self.open_folder(item.data(Qt.ItemDataRole.UserRole)))
+        side_layout.addWidget(QLabel("最近添加的 CBZ"))
+        self.recent_cbz_list = QListWidget()
+        self.recent_cbz_list.setMaximumHeight(260)
+        self.recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
+        side_layout.addWidget(self.recent_cbz_list)
         self.library_root_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.library_root_list.customContextMenuRequested.connect(self._library_root_context_menu)
         side_layout.addWidget(self.library_root_list)
@@ -494,7 +515,11 @@ class ComicReader(QMainWindow):
         self.stack.addWidget(self.reader_page)
 
         self.status = QLabel("添加一个系列文件夹开始使用 ComicBox")
-        self.statusBar().addWidget(self.status)
+        self.statusBar().addWidget(self.status, 1)
+        self.work_status = QLabel("● 就绪")
+        self.work_status.setMinimumWidth(210)
+        self.work_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.statusBar().addPermanentWidget(self.work_status)
         self.check_update_button = QPushButton("检查更新")
         self.check_update_button.setVisible(False)  # kept for updater integration
         self.statusBar().addPermanentWidget(self.check_update_button)
@@ -579,7 +604,7 @@ class ComicReader(QMainWindow):
             return
         self._stop_animation()
         self._recent = []
-        self._library_data = {"roots": [], "series": {}, "progress": {}, "browse_mode": "A", "slideshow_interval": 5}
+        self._library_data = {"roots": [], "series": {}, "progress": {}, "browse_mode": "A", "slideshow_interval": 5, "scanned_roots": []}
         self.browse_mode = "A"
         self._slideshow_interval = 5
         self._slideshow_timer.stop()
@@ -807,6 +832,7 @@ class ComicReader(QMainWindow):
             roots = [str(Path(manual).resolve())] if manual and Path(manual).is_dir() else []
         self._clear_grid(self.home_grid)
         self.home_hint.setText("正在后台扫描漫画目录…")
+        self.work_status.setText("● 正在扫描漫画库…")
         self.library_path_label.setText("漫画库目录")
         self.library_root_list.clear()
         for root in roots:
@@ -830,15 +856,30 @@ class ComicReader(QMainWindow):
         )
         worker.signals.scanned.connect(self._library_scan_finished)
         worker.signals.cover_ready.connect(self._library_cover_ready)
+        worker.signals.progress.connect(self._library_scan_progress)
         worker.signals.finished.connect(self._library_scan_done)
         self._library_scan_worker = worker
         self._pool.start(worker)
+
+    @Slot(int, int, int, str)
+    def _library_scan_progress(self, generation: int, scanned_dirs: int, found_cbz: int, current_path: str):
+        if generation != self._library_scan_generation:
+            return
+        short_path = current_path if len(current_path) < 70 else "…" + current_path[-67:]
+        self.work_status.setText(f"● 扫描中：{scanned_dirs} 个目录 · {found_cbz} 本 CBZ")
+        if self._scan_dialog is not None:
+            self._scan_dialog_label.setText(f"正在扫描：{short_path}\n已检查 {scanned_dirs} 个目录，发现 {found_cbz} 本 CBZ")
+            self._scan_dialog_bar.setRange(0, 0)
 
     @Slot(int)
     def _library_scan_done(self, generation: int):
         if generation == self._library_scan_generation:
             self._library_scan_running = False
             self._library_scan_worker = None
+            self.work_status.setText("● 就绪")
+            if self._scan_dialog is not None:
+                self._scan_dialog.accept()
+                self._scan_dialog = None
 
     @Slot(int, str, object)
     def _library_cover_ready(self, generation: int, folder: str, raw: object):
@@ -871,9 +912,26 @@ class ComicReader(QMainWindow):
             return
         if not isinstance(result, dict) or result.get("error"):
             self.home_hint.setText("漫画库扫描失败：" + str(result.get("error", "未知错误")))
+            self.work_status.setText("● 扫描失败")
+            if self._scan_dialog is not None:
+                self._scan_dialog_label.setText("扫描失败：" + str(result.get("error", "未知错误")))
+                self._scan_dialog_bar.setRange(0, 1)
+                self._scan_dialog_bar.setValue(0)
             return
         entries = result.get("entries", {})
         total_cbz = int(result.get("total_cbz", 0))
+        self.recent_cbz_list.clear()
+        for path in result.get("recent_cbz", []):
+            item = QListWidgetItem(Path(path).name)
+            item.setToolTip(path)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            self.recent_cbz_list.addItem(item)
+        scanned_roots = self._library_data.setdefault("scanned_roots", [])
+        for root in result.get("roots", []):
+            if root not in scanned_roots:
+                scanned_roots.append(root)
+        self._save_library_data()
+        self.work_status.setText(f"● 扫描完成：{total_cbz} 本 CBZ")
         folders = sorted(entries.values(), key=lambda item: (natural_key(Path(item['folder']).name), natural_key(item['folder'])))
         self._library_cards = {}
         self.home_hint.setText(f"{len(folders)} 个入口 · {total_cbz} 本漫画")
@@ -1336,7 +1394,30 @@ class ComicReader(QMainWindow):
             self._recent = [folder] + [p for p in self._recent if p != folder]
             self._save_library_data()
             self._save_recent()
-            self._refresh_recent()
+            is_first_scan = folder not in self._library_data.get("scanned_roots", [])
+            if is_first_scan:
+                from PySide6.QtWidgets import QDialog, QProgressBar
+                dialog = QDialog(self)
+                dialog.setWindowTitle("ComicBox - 首次扫描")
+                dialog.setModal(True)
+                dialog.setMinimumWidth(480)
+                layout = QVBoxLayout(dialog)
+                title = QLabel("正在建立漫画库")
+                title.setStyleSheet("font-size:18px;font-weight:700;")
+                detail = QLabel("正在连接并扫描目录，请稍候…")
+                detail.setWordWrap(True)
+                bar = QProgressBar()
+                bar.setRange(0, 0)
+                layout.addWidget(title)
+                layout.addWidget(detail)
+                layout.addWidget(bar)
+                self._scan_dialog = dialog
+                self._scan_dialog_label = detail
+                self._scan_dialog_bar = bar
+                QTimer.singleShot(0, self._refresh_recent)
+                dialog.show()
+            else:
+                self._refresh_recent()
             self.status.setText(f"已添加漫画目录：{Path(folder).name}")
 
     def open_folder(self, folder: str, push_history: bool = True):

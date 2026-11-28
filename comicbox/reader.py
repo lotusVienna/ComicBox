@@ -218,6 +218,10 @@ class ComicReader(QMainWindow):
         self.reader_home_button = QPushButton("← 返回首页")
         self.reader_home_button.clicked.connect(self._show_home)
         reader_header.addWidget(self.reader_home_button)
+        self.sidebar_toggle_button = QPushButton("收起列表")
+        self.sidebar_toggle_button.clicked.connect(self._toggle_sidebar)
+        reader_header.addWidget(self.sidebar_toggle_button)
+        self._sidebar_collapsed = False
         self.reader_title_label = QLabel("ComicBox")
         self.reader_title_label.setStyleSheet("font-weight:600;font-size:15px;")
         reader_header.addWidget(self.reader_title_label, 1)
@@ -237,6 +241,8 @@ class ComicReader(QMainWindow):
         self.reader_volume_list = QListWidget()
         self.reader_volume_list.setMinimumWidth(170)
         self.reader_volume_list.setMaximumWidth(260)
+        self.reader_volume_list.setIconSize(QSize(42, 58))
+        self.reader_volume_list.setSpacing(4)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
         self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.reader_volume_list.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -323,6 +329,9 @@ class ComicReader(QMainWindow):
         menu.addSeparator()
         update = menu.addAction("检查更新")
         update.triggered.connect(lambda: self.check_update_button.click())
+        menu.addSeparator()
+        initialize = menu.addAction("初始化数据（清空列表）…")
+        initialize.triggered.connect(self._initialize_library)
         return menu
 
     def _set_series_mode(self, mode: str):
@@ -333,6 +342,34 @@ class ComicReader(QMainWindow):
         self._series_record()["mode"] = mode
         self._save_library_data()
         self.status.setText("阅读模式：" + ("连续阅读" if mode == "continuous" else "独立阅读"))
+
+    def _toggle_sidebar(self):
+        self._sidebar_collapsed = not self._sidebar_collapsed
+        self.volume_sidebar.setVisible(not self._sidebar_collapsed)
+        self.sidebar_toggle_button.setText("展开列表" if self._sidebar_collapsed else "收起列表")
+
+    def _initialize_library(self):
+        answer = QMessageBox.question(
+            self, "初始化 ComicBox",
+            "确定清空所有已登记的系列、最近记录和阅读进度吗？\\n\\n不会删除磁盘上的 CBZ、图片或原始文件。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._stop_animation()
+        self._recent = []
+        self._library_data = {"series": {}, "progress": {}}
+        self.series_root = None
+        self.series_items = []
+        self.archive_path = None
+        self.pages = []
+        self.page_index = 0
+        self._settings_path.write_text("", encoding="utf-8")
+        self._save_library_data()
+        self.reader_volume_list.clear()
+        self._show_home()
+        self.status.setText("已初始化：系列列表、最近记录和阅读进度已清空")
 
     def _show_home(self):
         self._stop_animation()
@@ -472,8 +509,9 @@ class ComicReader(QMainWindow):
         current = str(Path(self.archive_path).resolve()) if self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz" else None
         for path in self.series_items:
             if Path(path).is_file() and Path(path).suffix.lower() == ".cbz":
-                item = QListWidgetItem(Path(path).stem)
+                item = QListWidgetItem(QIcon(self._volume_cover_pixmap(path, QSize(42, 58))), Path(path).stem)
                 item.setData(Qt.ItemDataRole.UserRole, path)
+                item.setSizeHint(QSize(190, 68))
                 self.reader_volume_list.addItem(item)
                 if current and str(Path(path).resolve()) == current:
                     self.reader_volume_list.setCurrentItem(item)

@@ -1,6 +1,13 @@
 # ComicBox
 
-轻量级 Windows CBZ 阅读器。v0.2.3 固定 48px 缩略图、隐藏底部横向滚动条，并增加手动检查更新按钮。
+轻量级 Windows 漫画阅读器，支持 CBZ 压缩包和指定文件夹。v0.2.7 固定 48px 缩略图、隐藏底部横向滚动条，并增加手动检查更新按钮。
+
+## v0.2.7 更新
+
+- 新增“打开文件夹”，可选择一个目录并读取其中支持的图片格式。
+- 递归扫描所选目录的子文件夹，按自然顺序排列图片文件。
+- 文件夹模式支持 JPG、JPEG、PNG、WebP、GIF、BMP；GIF/WebP 动图仍可自动播放。
+- 最近打开列表同时记录 CBZ 文件和文件夹。
 
 ## v0.2.3 更新
 
@@ -21,7 +28,7 @@
 
 ## 支持格式
 
-CBZ 容器中的 JPG、JPEG、PNG、WebP、GIF、BMP 图片。动画 WebP/GIF 由 Pillow 解码播放；需要使用本项目的 Windows 打包流程，确保 Pillow 的 WebP 组件一并打包。
+CBZ 容器及文件夹中的 JPG、JPEG、PNG、WebP、GIF、BMP 图片。动画 WebP/GIF 由 Pillow 解码播放；需要使用本项目的 Windows 打包流程，确保 Pillow 的 WebP 组件一并打包。
 
 ## 本地运行（Windows）
 

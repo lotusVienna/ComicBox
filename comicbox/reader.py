@@ -55,8 +55,11 @@ class ImageWorker(QRunnable):
                     self.signals.finished.emit(self.index, self.archive_path, self.mode, image, None, "")
                     return
 
-            with zipfile.ZipFile(self.archive_path, "r") as archive:
-                raw = archive.read(self.member)
+            if os.path.isdir(self.archive_path):
+                raw = Path(self.member).read_bytes()
+            else:
+                with zipfile.ZipFile(self.archive_path, "r") as archive:
+                    raw = archive.read(self.member)
 
             suffix = Path(self.member).suffix.lower()
             if self.mode == "page" and suffix in ANIMATED_EXTENSIONS:
@@ -129,7 +132,8 @@ class ComicReader(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
         for label, callback in [
-            ("打开 CBZ", self.open_dialog), ("上一页", self.previous_page),
+            ("打开 CBZ", self.open_dialog), ("打开文件夹", self.open_folder_dialog),
+            ("上一页", self.previous_page),
             ("下一页", self.next_page), ("适应窗口", self.fit_page),
             ("全屏 F11", self.toggle_fullscreen),
         ]:
@@ -235,7 +239,48 @@ class ComicReader(QMainWindow):
             self.open_cbz(path)
 
     def _open_recent_item(self, item):
-        self.open_cbz(item.text())
+        path = item.text()
+        if Path(path).is_dir():
+            self.open_folder(path)
+        else:
+            self.open_cbz(path)
+
+    def open_folder_dialog(self):
+        folder = QFileDialog.getExistingDirectory(self, "选择漫画图片文件夹", "")
+        if folder:
+            self.open_folder(folder)
+
+    def open_folder(self, folder: str):
+        folder_path = Path(folder)
+        try:
+            if not folder_path.is_dir():
+                raise ValueError("所选路径不是文件夹。")
+            pages = sorted(
+                (str(path) for path in folder_path.rglob("*")
+                 if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS),
+                key=lambda value: natural_key(str(Path(value).relative_to(folder_path)))
+            )
+            if not pages:
+                raise ValueError(
+                    "文件夹中没有找到支持的图片。支持格式：JPG、JPEG、PNG、WEBP、BMP、GIF。"
+                )
+        except Exception as exc:
+            QMessageBox.critical(self, "无法打开文件夹", str(exc))
+            return
+
+        self._stop_animation()
+        self.archive_path = str(folder_path)
+        self.pages = pages
+        self.page_index = 0
+        self._page_cache.clear()
+        self._thumb_cache.clear()
+        self._thumb_pending.clear()
+        self._page_pending.clear()
+        self._rebuild_thumbnail_strip()
+        self._recent = [str(folder_path)] + [p for p in self._recent if p != str(folder_path)]
+        self._save_recent()
+        self._refresh_recent()
+        self._show_page()
 
     def open_cbz(self, path: str):
         try:
@@ -266,8 +311,8 @@ class ComicReader(QMainWindow):
 
     def _thumb_cache_path(self, index: int) -> str:
         assert self.archive_path
-        stat = os.stat(self.archive_path)
-        identity = f"{os.path.abspath(self.archive_path)}|{stat.st_size}|{stat.st_mtime_ns}|{self.pages[index]}|{THUMB_MAX_SIZE}"
+        source_stat = os.stat(self.pages[index] if os.path.isdir(self.archive_path) else self.archive_path)
+        identity = f"{os.path.abspath(self.archive_path)}|{source_stat.st_size}|{source_stat.st_mtime_ns}|{self.pages[index]}|{THUMB_MAX_SIZE}"
         digest = hashlib.sha256(identity.encode("utf-8", "surrogatepass")).hexdigest()
         return str(self._cache_root / digest[:2] / f"{digest}.png")
 

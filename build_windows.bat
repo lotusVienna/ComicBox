@@ -11,12 +11,13 @@ if exist build rmdir /s /q build
 if exist dist rmdir /s /q dist
 pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL run.py
 if errorlevel 1 goto failed
-pyinstaller --noconfirm --clean --onefile --windowed --name ComicBoxReader --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL reader_run.py
+rem Reader uses onedir: no temporary extraction at every launch, faster CBZ/CBX double-click startup.
+pyinstaller --noconfirm --clean --onedir --windowed --name ComicBoxReader --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL reader_run.py
 if errorlevel 1 goto failed
 echo.
 echo Build complete:
 echo   dist\ComicBox.exe
-echo   dist\ComicBoxReader.exe
+echo   dist\ComicBoxReader\ComicBoxReader.exe
 echo To create the installer, install Inno Setup 6 and run:
 echo   ISCC installer\ComicBox.iss
 pause

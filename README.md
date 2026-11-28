@@ -1,8 +1,8 @@
-# ComicBox v0.3.1
+# ComicBox v0.3.7
 
 Windows CBZ comic reader and library manager.
 
-## v0.3.1 changes (based on the published v0.2.192 source)
+## v0.3.5 changes (based on the published v0.2.192 source)
 
 ### Persistent and incremental library index
 - Load the local directory index first and display the last successful library immediately.
@@ -31,7 +31,7 @@ Windows CBZ comic reader and library manager.
 Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 
 
-## 独立阅读器（v0.3.1）
+## 独立阅读器（v0.3.5）
 
 从本版本开始，ComicBox 采用单仓库、双进程/双 EXE 架构：
 
@@ -41,3 +41,47 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 从漫画库打开 CBZ 时，会启动独立 Reader 进程；Windows 的 `.cbz` 文件关联也指向 `ComicBoxReader.exe`。两个程序使用同一 Windows 用户配置目录，以共享阅读进度和设置。
 
 运行 `build_windows.bat` 会分别构建两个 EXE。当前拆分阶段复用现有 Reader UI/解码代码，后续再逐步把阅读器实现从 `comicbox/reader.py` 中抽离为独立模块。
+
+
+## v0.3.5 Reader startup optimization
+
+- ComicBoxReader is now packaged as PyInstaller `onedir` instead of `onefile`. This avoids extracting the full application bundle into a temporary directory on every CBZ double-click.
+- The installer places the Reader runtime under `ComicBoxReader\`, and the library launches that executable.
+- Standalone path normalization uses `abspath` rather than `Path.resolve` to avoid unnecessary path resolution against a network share before the window appears.
+- This is an architectural startup optimization; actual timing improvement must be measured on the target Windows/NAS environment.
+
+
+## v0.3.5
+
+- 主程序首页与系列页面左侧栏改为可拖动分隔器，可用鼠标左右调整宽度。
+- 分隔线悬停时高亮，首页与系列页面分别记住上次调整的宽度。
+
+
+## v0.3.5
+
+- 反转 Reader 的 Ctrl + 鼠标滚轮缩放方向：向前滚动放大，向后滚动缩小。
+
+
+## v0.3.6
+
+- 在主程序设置菜单中新增“将图片文件夹打包为 CBZ”。
+- 支持递归收集常见图片格式，按自然文件名顺序写入 CBZ，并保留子目录相对路径。
+- 使用 ZIP_STORED，避免对 JPEG/PNG/WebP 等已压缩图片重复压缩；后台打包并显示进度，可取消。
+
+
+## v0.3.7 — CBX native archive foundation
+
+- Added the ComicBox-native `.cbx` ZIP container with `manifest.json`, `index.json`, original image bytes under `pages/`, and a generated `cover.jpg`.
+- Added CBZ-to-CBX conversion from Settings. Conversion runs in a worker, validates the source ZIP and generated CBX, and only then replaces the source CBZ. A same-name CBX is never overwritten.
+- CBX metadata schema follows the user's selected fields: Title, Series, CustomName (replacing Volume), Number, Summary, Writer, Source, Date, LanguageISO, image formats, AgeRating, BlackAndWhite, reading direction, PageCount, Characters, Genre, Tags, and Web.
+- The library scanner, recent-added list, archive launcher, and standalone reader now recognize `.cbx` alongside `.cbz`.
+- CBX v1 stores original page bytes without recompressing images. Page order is natural-sorted and original filenames are retained in the index.
+
+### Current CBX v1 limitations
+- Metadata editing UI and SQLite-backed CBX catalog records are not yet implemented. Metadata is currently initialized during conversion; this is the first integration milestone, not the complete CBX roadmap.
+- Cover is generated from the first naturally sorted page. Thumbnail cache continues to use the existing ComicBox cache pipeline.
+- Windows GUI, NAS rename/rollback behavior, and PyInstaller packaging still require testing on the target Windows machine.
+
+### Test status
+- `python -m py_compile comicbox/*.py run.py reader_run.py` — passed.
+- `python -m unittest discover -s tests -v` — passed (3 tests).

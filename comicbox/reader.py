@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import webbrowser
 import zipfile
 from collections import OrderedDict
@@ -14,8 +15,9 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from .version import VERSION
+from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx
 from PySide6.QtCore import (
-    QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint,
+    QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
     QKeyCombination, Signal, Slot,
 )
 from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut
@@ -24,7 +26,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget,
-    QFrame, QMenu, QScrollBar, QKeySequenceEdit, QSpinBox, QFormLayout,
+    QFrame, QMenu, QScrollBar, QKeySequenceEdit, QSpinBox, QFormLayout, QProgressDialog,
 )
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -36,6 +38,77 @@ def natural_key(value: str):
     import re
     return [int(part) if part.isdigit() else part.lower()
             for part in re.split(r"(\d+)", value)]
+
+
+class PackSignals(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(str, str)
+
+
+class ImageFolderPackWorker(QRunnable):
+    """Create a fast-to-open CBZ using naturally ordered, already-compressed images."""
+    def __init__(self, folder: str, output: str):
+        super().__init__()
+        self.folder = Path(folder)
+        self.output = Path(output)
+        self.cancel_event = threading.Event()
+        self.signals = PackSignals()
+
+    def cancel(self):
+        self.cancel_event.set()
+
+    @Slot()
+    def run(self):
+        try:
+            ignored = {"thumbs.db", "desktop.ini", ".ds_store"}
+            files = [p for p in self.folder.rglob("*")
+                     if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+                     and p.name.lower() not in ignored
+                     and not any(part.startswith(".") for part in p.relative_to(self.folder).parts)]
+            files.sort(key=lambda p: natural_key(p.relative_to(self.folder).as_posix()))
+            if not files:
+                raise RuntimeError("所选文件夹及其子文件夹中没有可打包的图片。")
+            self.output.parent.mkdir(parents=True, exist_ok=True)
+            temp_output = self.output.with_name(self.output.name + ".tmp")
+            try:
+                with zipfile.ZipFile(temp_output, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+                    for index, image_path in enumerate(files, 1):
+                        if self.cancel_event.is_set():
+                            raise InterruptedError("已取消打包。")
+                        relative = image_path.relative_to(self.folder).as_posix()
+                        archive.write(image_path, arcname=relative, compress_type=zipfile.ZIP_STORED)
+                        self.signals.progress.emit(index, len(files), image_path.name)
+                if self.cancel_event.is_set():
+                    raise InterruptedError("已取消打包。")
+                os.replace(temp_output, self.output)
+            finally:
+                try:
+                    if temp_output.exists():
+                        temp_output.unlink()
+                except OSError:
+                    pass
+            self.signals.finished.emit(str(self.output), "")
+        except Exception as exc:
+            self.signals.finished.emit("", str(exc))
+
+
+class CBXConvertSignals(QObject):
+    finished = Signal(str, str)
+
+
+class CBXConvertWorker(QRunnable):
+    def __init__(self, source: str):
+        super().__init__()
+        self.source = source
+        self.signals = CBXConvertSignals()
+
+    @Slot()
+    def run(self):
+        try:
+            result = convert_cbz_to_cbx(self.source, replace_source=True)
+            self.signals.finished.emit(str(result), "")
+        except Exception as exc:
+            self.signals.finished.emit("", str(exc))
 
 
 class WorkerSignals(QObject):
@@ -106,10 +179,17 @@ class ArchiveOpenWorker(QRunnable):
     def run(self):
         try:
             with zipfile.ZipFile(self.path, "r") as archive:
-                pages = sorted([name for name in archive.namelist()
+                names = archive.namelist()
+                is_cbx = "manifest.json" in names and "index.json" in names
+                if is_cbx:
+                    manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                    if manifest.get("format") != "CBX":
+                        raise ValueError("CBX manifest 格式标记无效。")
+                pages = sorted([name for name in names
                                 if not name.startswith("__MACOSX/")
                                 and not name.endswith("/")
-                                and Path(name).suffix.lower() in IMAGE_EXTENSIONS], key=natural_key)
+                                and Path(name).suffix.lower() in IMAGE_EXTENSIONS
+                                and (not is_cbx or name.startswith("pages/"))], key=natural_key)
             if not pages:
                 raise ValueError("这个 CBZ 文件中没有找到可显示的图片。")
             self.signals.finished.emit(self.path, pages, "")
@@ -222,7 +302,7 @@ class LibraryScanWorker(QRunnable):
                                 try:
                                     if entry.is_dir(follow_symlinks=False):
                                         children.append(str(Path(entry.path).resolve()))
-                                    elif entry.is_file(follow_symlinks=False) and entry.name.lower().endswith('.cbz'):
+                                    elif entry.is_file(follow_symlinks=False) and Path(entry.name).suffix.lower() in {'.cbz', '.cbx'}:
                                         own_files.append(str(Path(entry.path).resolve()))
                                 except OSError as exc:
                                     raise OSError(f"无法检查项目：{entry.path}；{exc}") from exc
@@ -372,7 +452,7 @@ class CoverSearchWorker(QRunnable):
     @staticmethod
     def _json(url: str, headers: dict | None = None, timeout: int = 7):
         from urllib.request import Request, urlopen
-        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.3.1"})
+        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.3.5"})
         with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
@@ -381,7 +461,7 @@ class CoverSearchWorker(QRunnable):
         from urllib.parse import urlencode
         from concurrent.futures import ThreadPoolExecutor, as_completed
         query = self.query
-        headers = {"User-Agent": "ComicBox/0.3.1 (desktop comic reader)"}
+        headers = {"User-Agent": "ComicBox/0.3.5 (desktop comic reader)"}
         jobs = {}
         variants = [query, f"{query} manga cover"]
         normalized_query = query.casefold().replace(" ", "")
@@ -524,7 +604,7 @@ class ComicReader(QMainWindow):
     def __init__(self, standalone_path: str | None = None):
         super().__init__()
         self._standalone_mode = bool(standalone_path)
-        self._standalone_path = str(Path(standalone_path).resolve()) if standalone_path else None
+        self._standalone_path = os.path.abspath(os.fspath(standalone_path)) if standalone_path else None
         self.setWindowTitle("ComicBox")
         self.resize(1280, 850)
         self.archive_path: str | None = None
@@ -616,7 +696,8 @@ class ComicReader(QMainWindow):
         home_root.setContentsMargins(0, 0, 0, 0)
         home_root.setSpacing(0)
         self.home_sidebar = QWidget()
-        self.home_sidebar.setFixedWidth(205)
+        self.home_sidebar.setMinimumWidth(150)
+        self.home_sidebar.setMaximumWidth(420)
         self.home_sidebar.setStyleSheet("background:#191d24;border-right:1px solid #303743;")
         side_layout = QVBoxLayout(self.home_sidebar)
         side_layout.setContentsMargins(16, 20, 16, 16)
@@ -656,8 +737,6 @@ class ComicReader(QMainWindow):
         self.library_root_list = QListWidget()
         self.library_path_label.hide()
         self.library_root_list.hide()
-        home_root.addWidget(self.home_sidebar)
-
         home_main = QWidget()
         home_layout = QVBoxLayout(home_main)
         home_layout.setContentsMargins(24, 20, 24, 18)
@@ -695,7 +774,16 @@ class ComicReader(QMainWindow):
         self.home_grid.setSpacing(18)
         self.home_scroll.setWidget(self.home_content)
         home_layout.addWidget(self.home_scroll, 1)
-        home_root.addWidget(home_main, 1)
+        self.home_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.home_splitter.setObjectName("homeSidebarSplitter")
+        self.home_splitter.setHandleWidth(6)
+        self.home_splitter.setChildrenCollapsible(False)
+        self.home_splitter.addWidget(self.home_sidebar)
+        self.home_splitter.addWidget(home_main)
+        self.home_splitter.setStretchFactor(0, 0)
+        self.home_splitter.setStretchFactor(1, 1)
+        self.home_splitter.setStyleSheet("QSplitter::handle{background:#303743;} QSplitter::handle:hover{background:#8b5a2b;}")
+        home_root.addWidget(self.home_splitter, 1)
         self.stack.addWidget(self.home_page)
 
         # Series: one card per CBZ. Cards remain separate even if names repeat.
@@ -705,7 +793,8 @@ class ComicReader(QMainWindow):
         series_root.setSpacing(0)
         # A series page gets the same navigation/recent-added sidebar as Home.
         self.series_sidebar = QWidget()
-        self.series_sidebar.setFixedWidth(205)
+        self.series_sidebar.setMinimumWidth(150)
+        self.series_sidebar.setMaximumWidth(420)
         self.series_sidebar.setStyleSheet("background:#191d24;border-right:1px solid #303743;")
         series_nav_layout = QVBoxLayout(self.series_sidebar)
         series_nav_layout.setContentsMargins(16, 20, 16, 16)
@@ -738,7 +827,6 @@ class ComicReader(QMainWindow):
         self.series_recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
         self.series_recent_cbz_list.setStyleSheet(recent_list_style)
         series_nav_layout.addWidget(self.series_recent_cbz_list, 1)
-        series_root.addWidget(self.series_sidebar)
         series_main = QWidget()
         series_layout = QVBoxLayout(series_main)
         series_layout.setContentsMargins(24, 18, 24, 22)
@@ -781,7 +869,16 @@ class ComicReader(QMainWindow):
         self.series_splitter.setStretchFactor(0, 1)
         self.series_splitter.setSizes([1200])
         series_layout.addWidget(self.series_splitter, 1)
-        series_root.addWidget(series_main, 1)
+        self.series_page_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.series_page_splitter.setObjectName("seriesSidebarSplitter")
+        self.series_page_splitter.setHandleWidth(6)
+        self.series_page_splitter.setChildrenCollapsible(False)
+        self.series_page_splitter.addWidget(self.series_sidebar)
+        self.series_page_splitter.addWidget(series_main)
+        self.series_page_splitter.setStretchFactor(0, 0)
+        self.series_page_splitter.setStretchFactor(1, 1)
+        self.series_page_splitter.setStyleSheet("QSplitter::handle{background:#303743;} QSplitter::handle:hover{background:#8b5a2b;}")
+        series_root.addWidget(self.series_page_splitter, 1)
         self._series_sidebar_collapsed = False
         self.stack.addWidget(self.series_page)
 
@@ -873,6 +970,23 @@ class ComicReader(QMainWindow):
         splitter.setSizes([210, 1000])
         reader_root.addWidget(splitter, 1)
         self.stack.addWidget(self.reader_page)
+        self._ui_settings = QSettings("ComicBox", "ComicBox")
+        saved_home_sizes = self._ui_settings.value("layout/home_splitter_sizes")
+        saved_series_sizes = self._ui_settings.value("layout/series_splitter_sizes")
+        if saved_home_sizes:
+            self.home_splitter.setSizes([int(v) for v in saved_home_sizes])
+        else:
+            self.home_splitter.setSizes([205, max(600, self.width() - 205)])
+        if saved_series_sizes:
+            self.series_page_splitter.setSizes([int(v) for v in saved_series_sizes])
+        else:
+            self.series_page_splitter.setSizes([205, max(600, self.width() - 205)])
+        self.home_splitter.splitterMoved.connect(
+            lambda *_: self._ui_settings.setValue("layout/home_splitter_sizes", self.home_splitter.sizes())
+        )
+        self.series_page_splitter.splitterMoved.connect(
+            lambda *_: self._ui_settings.setValue("layout/series_splitter_sizes", self.series_page_splitter.sizes())
+        )
 
         self.status = QLabel("添加一个系列文件夹开始使用 ComicBox")
         self.statusBar().addWidget(self.status, 1)
@@ -914,6 +1028,10 @@ class ComicReader(QMainWindow):
         open_cbz_action.triggered.connect(self.open_dialog)
         open_images = menu.addAction("打开图片文件夹…")
         open_images.triggered.connect(self.open_folder_dialog)
+        pack_images = menu.addAction("将图片文件夹打包为 CBZ…")
+        pack_images.triggered.connect(self.pack_image_folder_to_cbz)
+        convert_cbx = menu.addAction("将 CBZ 转换为 CBX 原生格式…")
+        convert_cbx.triggered.connect(self.convert_cbz_to_cbx_dialog)
         menu.addSeparator()
         search_cover = menu.addAction("搜索系列封面…")
         search_cover.triggered.connect(self._search_cover)
@@ -980,11 +1098,22 @@ class ComicReader(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self._stop_animation()
+        self._slideshow_timer.stop()
+        # Invalidate any in-flight scan so its stale result cannot repopulate the UI/index.
+        self._library_scan_generation += 1
+        self._library_scan_running = False
+        self._library_scan_worker = None
         self._recent = []
-        self._library_data = {"roots": [], "series": {}, "progress": {}, "browse_mode": "A", "slideshow_interval": 5, "scanned_roots": []}
+        self._directory_index = {}
+        self._index_corrupt = False
+        self._index_error = ""
+        self._library_data = {
+            "roots": [], "series": {}, "progress": {}, "favorites": [],
+            "cbz_metadata": {}, "shortcuts": {}, "browse_mode": "A",
+            "slideshow_interval": 5, "scanned_roots": [], "manual_root": None,
+        }
         self.browse_mode = "A"
         self._slideshow_interval = 5
-        self._slideshow_timer.stop()
         self.series_root = None
         self.series_items = []
         self._navigation_history.clear()
@@ -992,13 +1121,28 @@ class ComicReader(QMainWindow):
         self.archive_path = None
         self.pages = []
         self.page_index = 0
+        # Clear persisted index and recent-history files; never touch NAS source files.
+        for path in (self._directory_index_path,
+                     self._directory_index_path.with_suffix(".json.bak"),
+                     self._directory_index_path.with_suffix(".tmp")):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
         self._settings_path.write_text("", encoding="utf-8")
         self._save_library_data()
         self._build_navigation_shortcuts()
         self.reader_volume_list.clear()
         self.library_root_list.clear()
+        self.recent_cbz_list.clear()
+        if hasattr(self, "series_recent_cbz_list"):
+            self.series_recent_cbz_list.clear()
+        self._library_cards = {}
+        self._clear_grid(self.home_grid)
+        self.home_hint.setText("尚未选择漫画库目录；请添加目录以重新建立索引。")
+        self.work_status.setText("● 等待目录")
         self._show_home()
-        self.status.setText("已初始化：系列列表、最近记录和阅读进度已清空")
+        self.status.setText("已初始化：漫画库索引、系列、最近添加、收藏和阅读记录已清空")
 
     def _show_home(self):
         self._stop_animation()
@@ -1033,7 +1177,7 @@ class ComicReader(QMainWindow):
                 recursive = []
                 for current, dirs, files in os.walk(folder):
                     dirs[:] = [d for d in dirs if not d.startswith(".")]
-                    recursive.extend(Path(current) / name for name in files if name.lower().endswith(".cbz"))
+                    recursive.extend(Path(current) / name for name in files if Path(name).suffix.lower() in {".cbz", ".cbx"})
                 direct_cbz = sorted((p.resolve() for p in recursive),
                                     key=lambda p: natural_key(str(p.relative_to(folder))))
             except OSError:
@@ -1109,7 +1253,7 @@ class ComicReader(QMainWindow):
         """Context actions for a library folder or a CBZ volume entry."""
         path = Path(target).resolve()
         folder = str(path if path.is_dir() else path.parent)
-        author_target = str(path) if path.is_file() and path.suffix.lower() == ".cbz" else folder
+        author_target = str(path) if path.is_file() and is_comic_archive(path) else folder
         menu = QMenu(self)
         search = menu.addAction("搜索封面…")
         upload = menu.addAction("手动上传封面…")
@@ -1127,7 +1271,7 @@ class ComicReader(QMainWindow):
         if not folder:
             QMessageBox.information(self, "作者信息", "请先选择一个系列或漫画入口。")
             return
-        is_cbz = Path(folder).is_file() and Path(folder).suffix.lower() == ".cbz"
+        is_cbz = Path(folder).is_file() and is_comic_archive(folder)
         bucket = "cbz_metadata" if is_cbz else "series"
         record = self._library_data.setdefault(bucket, {}).setdefault(folder, {})
         author, accepted = QInputDialog.getText(self, "作者信息", "作者 / 漫画家：", text=str(record.get("author", "")))
@@ -1159,7 +1303,7 @@ class ComicReader(QMainWindow):
         self.reader_splitter.setSizes([0, max(1, self.width())])
         QTimer.singleShot(0, lambda: self.reader_splitter.setSizes([0, max(1, self.reader_splitter.width())]))
         self.stack.setCurrentWidget(self.reader_page)
-        self.page_label.setText("正在快速打开 CBZ…")
+        self.page_label.setText("正在快速打开漫画…")
         # Quick-reader shortcuts are intentionally local to this isolated mode.
         quick_shortcuts = ((Qt.Key.Key_Space, self._toggle_slideshow),
                            (Qt.Key.Key_Left, self.previous_page),
@@ -1177,7 +1321,7 @@ class ComicReader(QMainWindow):
         path = Path(folder)
         try:
             return sorted((p.resolve() for p in path.iterdir()
-                           if p.is_file() and p.suffix.lower() == ".cbz"),
+                           if p.is_file() and is_comic_archive(p)),
                           key=lambda p: natural_key(p.name))
         except OSError:
             return []
@@ -1201,7 +1345,7 @@ class ComicReader(QMainWindow):
             return found
         for current, dirs, files in os.walk(root_path):
             dirs[:] = sorted([d for d in dirs if not d.startswith(".")], key=natural_key)
-            if any(name.lower().endswith(".cbz") for name in files):
+            if any(Path(name).suffix.lower() in {".cbz", ".cbx"} for name in files):
                 found.append(Path(current).resolve())
         return found
 
@@ -1268,7 +1412,7 @@ class ComicReader(QMainWindow):
         if not roots:
             for value in self._recent:
                 path = os.path.normpath(os.path.abspath(value))
-                if path not in roots and not path.lower().endswith(".cbz"):
+                if path not in roots and not is_comic_archive(path):
                     roots.append(path)
             if roots:
                 self._library_data["roots"] = roots
@@ -1277,7 +1421,12 @@ class ComicReader(QMainWindow):
             manual = self._library_data.get("manual_root")
             roots = [os.path.normpath(os.path.abspath(manual))] if manual else []
         if not roots:
-            self.home_hint.setText("尚未选择漫画库目录；现有索引不会被清空。")
+            self._clear_grid(self.home_grid)
+            self._library_cards = {}
+            self.recent_cbz_list.clear()
+            if hasattr(self, "series_recent_cbz_list"):
+                self.series_recent_cbz_list.clear()
+            self.home_hint.setText("尚未选择漫画库目录；请添加目录以建立索引。")
             self.work_status.setText("● 等待目录")
             return
         if not self._directory_index:
@@ -1361,7 +1510,11 @@ class ComicReader(QMainWindow):
             if self.browse_mode == "C":
                 manual = self._library_data.get("manual_root")
                 roots = [os.path.normpath(os.path.abspath(manual))] if manual else []
-            self._start_library_scan(roots)
+            if roots:
+                self._start_library_scan(roots)
+            else:
+                self._library_scan_running = False
+                self._library_scan_worker = None
             return
         if not isinstance(result, dict) or result.get("error"):
             self._library_scan_failed = True
@@ -1432,7 +1585,7 @@ class ComicReader(QMainWindow):
         author = self._series_record().get("author", "")
         self.series_title_label.setText(Path(self.series_root).name + (f"  ·  作者：{author}" if author else ""))
         self._clear_grid(self.volume_grid)
-        files = [p for p in self.series_items if Path(p).suffix.lower() == ".cbz"]
+        files = [p for p in self.series_items if is_comic_archive(p)]
         self.series_cbz_list.clear()
         for path in files:
             entry = QListWidgetItem(Path(path).stem)
@@ -1468,14 +1621,19 @@ class ComicReader(QMainWindow):
         self.stack.setCurrentWidget(self.series_page)
 
     def _launch_reader_process(self, path: str) -> bool:
-        """Launch the isolated ComicBox Reader process for a CBZ file."""
+        """Launch the isolated ComicBox Reader process for a CBZ/CBX archive."""
         target = str(Path(path).resolve())
-        if not Path(target).is_file() or Path(target).suffix.lower() != ".cbz":
-            QMessageBox.warning(self, "无法打开漫画", "找不到 CBZ 文件。")
+        if not Path(target).is_file() or not is_comic_archive(target):
+            QMessageBox.warning(self, "无法打开漫画", "找不到 CBZ/CBX 文件。")
             return False
         try:
             if getattr(sys, "frozen", False):
-                reader_exe = Path(sys.executable).with_name("ComicBoxReader.exe")
+                app_dir = Path(sys.executable).parent
+                # Reader is packaged as onedir to avoid PyInstaller onefile extraction on every launch.
+                reader_exe = app_dir / "ComicBoxReader" / "ComicBoxReader.exe"
+                if not reader_exe.is_file():
+                    # Backward compatibility with older onefile installations.
+                    reader_exe = app_dir / "ComicBoxReader.exe"
                 if not reader_exe.is_file():
                     raise FileNotFoundError(f"找不到独立阅读器：{reader_exe}")
                 subprocess.Popen([str(reader_exe), target], cwd=str(reader_exe.parent), close_fds=True)
@@ -1505,9 +1663,9 @@ class ComicReader(QMainWindow):
     def _update_reader_volume_list(self):
         self.reader_volume_list.blockSignals(True)
         self.reader_volume_list.clear()
-        current = str(Path(self.archive_path).resolve()) if self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz" else None
+        current = str(Path(self.archive_path).resolve()) if self.archive_path and is_comic_archive(self.archive_path) else None
         for path in self.series_items:
-            if Path(path).is_file() and Path(path).suffix.lower() == ".cbz":
+            if Path(path).is_file() and is_comic_archive(path):
                 item = QListWidgetItem(QIcon(self._volume_cover_pixmap(path, QSize(42, 58))), Path(path).stem)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 item.setSizeHint(QSize(190, 68))
@@ -1522,7 +1680,7 @@ class ComicReader(QMainWindow):
         order = []
         for index in range(self.reader_volume_list.count()):
             path = self.reader_volume_list.item(index).data(Qt.ItemDataRole.UserRole)
-            if path and Path(path).is_file() and Path(path).suffix.lower() == ".cbz":
+            if path and Path(path).is_file() and is_comic_archive(path):
                 order.append(path)
         if order:
             self.series_items = order
@@ -1839,7 +1997,7 @@ class ComicReader(QMainWindow):
             original_url, title = image_records[item]
             try:
                 from urllib.request import Request, urlopen
-                request = Request(original_url, headers={"User-Agent": "ComicBox/0.3.1"})
+                request = Request(original_url, headers={"User-Agent": "ComicBox/0.3.5"})
                 with urlopen(request, timeout=10) as response:
                     image_bytes = response.read()
                 pixmap = QPixmap()
@@ -1908,7 +2066,7 @@ class ComicReader(QMainWindow):
 
 
     def open_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "打开 CBZ 漫画", "", "CBZ 漫画 (*.cbz);;所有文件 (*.*)")
+        path, _ = QFileDialog.getOpenFileName(self, "打开漫画", "", "ComicBox 漫画 (*.cbx *.cbz);;CBX (*.cbx);;CBZ (*.cbz)")
         if path:
             self.open_cbz(path)
 
@@ -1995,6 +2153,95 @@ class ComicReader(QMainWindow):
         self._recent = [target] + [p for p in self._recent if p != target]
         self._save_recent()
         self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本 CBZ / {len(visible_children)} 个子目录")
+
+    def pack_image_folder_to_cbz(self):
+        folder = QFileDialog.getExistingDirectory(self, "选择要打包的图片文件夹", "")
+        if not folder:
+            return
+        folder_path = Path(folder)
+        suggested = str(folder_path.parent / f"{folder_path.name}.cbz")
+        output, _ = QFileDialog.getSaveFileName(
+            self, "保存 CBZ 文件", suggested, "CBZ 漫画 (*.cbz)"
+        )
+        if not output:
+            return
+        if not output.lower().endswith(".cbz"):
+            output += ".cbz"
+        if Path(output).resolve() == folder_path.resolve():
+            QMessageBox.warning(self, "无法打包", "输出文件不能是图片文件夹本身。")
+            return
+
+        progress = QProgressDialog("正在整理图片并创建 CBZ…", "取消", 0, 0, self)
+        progress.setWindowTitle("打包 CBZ")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        worker = ImageFolderPackWorker(str(folder_path), output)
+        worker.signals.progress.connect(
+            lambda current, total, name: self._update_pack_progress(progress, current, total, name)
+        )
+        worker.signals.finished.connect(
+            lambda path, error: self._finish_pack_images(progress, worker, path, error)
+        )
+        progress.canceled.connect(worker.cancel)
+        self._active_pack_worker = worker
+        self._active_pack_progress = progress
+        self._pool.start(worker)
+
+    @staticmethod
+    def _update_pack_progress(progress, current: int, total: int, name: str):
+        progress.setRange(0, total)
+        progress.setValue(current)
+        progress.setLabelText(f"正在打包 {current}/{total}：{name}")
+
+    def _finish_pack_images(self, progress, worker, output: str, error: str):
+        progress.close()
+        self._active_pack_worker = None
+        self._active_pack_progress = None
+        if error:
+            if error != "已取消打包。":
+                QMessageBox.warning(self, "CBZ 打包失败", error)
+            else:
+                self.status.setText("已取消 CBZ 打包")
+            return
+        size_mb = Path(output).stat().st_size / (1024 * 1024)
+        self.status.setText(f"CBZ 打包完成：{Path(output).name}")
+        QMessageBox.information(
+            self, "打包完成",
+            f"已创建 CBZ：\n{output}\n\n文件大小：{size_mb:.2f} MB\n\n图片按自然顺序排列，并采用 ZIP 存储模式，避免对 JPEG/PNG 等已压缩图片重复压缩，以减少打包和打开时的 CPU 开销。"
+        )
+
+    def convert_cbz_to_cbx_dialog(self):
+        """Convert a selected CBZ into ComicBox native CBX format."""
+        source, _ = QFileDialog.getOpenFileName(self, "选择要转换的 CBZ", "", "Comic archives (*.cbz)")
+        if not source:
+            return
+        if Path(source).with_suffix(".cbx").exists():
+            QMessageBox.warning(self, "无法转换", "同名 CBX 已存在；为防止覆盖，不会执行转换。")
+            return
+        answer = QMessageBox.question(
+            self, "转换为 CBX",
+            "转换成功并通过完整性验证后，将用 CBX 替换原始 CBZ。\n"
+            "转换失败时会保留原始 CBZ。是否继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.work_status.setText("● 正在转换 CBX…")
+        worker = CBXConvertWorker(source)
+        worker.signals.finished.connect(self._cbx_conversion_finished)
+        self._cbx_worker = worker
+        self._pool.start(worker)
+
+    @Slot(str, str)
+    def _cbx_conversion_finished(self, output: str, error: str):
+        self._cbx_worker = None
+        if error:
+            self.work_status.setText("● CBX 转换失败")
+            QMessageBox.critical(self, "CBX 转换失败", error + "\n\n原始 CBZ 应保持不变；请检查文件和 NAS 状态。")
+            return
+        self.work_status.setText("● CBX 转换完成")
+        QMessageBox.information(self, "转换完成", f"已转换为 ComicBox 原生格式：\n{output}")
+        self._refresh_recent()
 
     def _open_image_folder(self, folder_path: Path):
         pages = sorted((str(path) for path in folder_path.rglob("*") if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS), key=lambda value: natural_key(str(Path(value).relative_to(folder_path))))
@@ -2207,7 +2454,7 @@ class ComicReader(QMainWindow):
         self._current_page_image = None
         self._stop_animation()
         self.status.setText(f"  {Path(self.archive_path).name}    {self.page_index + 1} / {len(self.pages)}")
-        if self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz":
+        if self.archive_path and is_comic_archive(self.archive_path):
             self._library_data.setdefault("progress", {})[str(Path(self.archive_path).resolve())] = self.page_index
             self._save_library_data()
         for index, button in enumerate(self._thumb_buttons):
@@ -2292,9 +2539,8 @@ class ComicReader(QMainWindow):
     def adjust_image_zoom(self, wheel_delta: int):
         if self.stack.currentWidget() != self.reader_page or self._current_page_image is None:
             return
-        # Reverse the previous Ctrl+wheel direction: wheel forward zooms out,
-        # wheel backward zooms in, matching the requested track-wheel behavior.
-        steps = -wheel_delta / 120.0
+        # Ctrl+wheel direction: wheel forward zooms in, wheel backward zooms out.
+        steps = wheel_delta / 120.0
         self._image_zoom_factor = max(0.25, min(5.0, self._image_zoom_factor * (1.15 ** steps)))
         policy = Qt.ScrollBarPolicy.ScrollBarAlwaysOff if self._image_zoom_factor > 1.01 else Qt.ScrollBarPolicy.ScrollBarAsNeeded
         self.page_scroll.setHorizontalScrollBarPolicy(policy)
@@ -2390,10 +2636,10 @@ class ComicReader(QMainWindow):
         elif self._standalone_mode and self.pages:
             self.page_index = 0
             self._show_page()
-        elif self.pages and self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz" and self.series_root and self.series_mode == "continuous":
+        elif self.pages and self.archive_path and is_comic_archive(self.archive_path) and self.series_root and self.series_mode == "continuous":
             try:
                 current = str(Path(self.archive_path).resolve())
-                ordered = [p for p in self.series_items if Path(p).is_file() and Path(p).suffix.lower() == ".cbz"]
+                ordered = [p for p in self.series_items if Path(p).is_file() and is_comic_archive(p)]
                 if current in ordered and ordered.index(current) + 1 < len(ordered):
                     self.open_cbz(ordered[ordered.index(current) + 1])
             except Exception as exc:

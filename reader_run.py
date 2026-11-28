@@ -15,15 +15,15 @@ def resource_path(relative_path: str) -> str:
 
 
 def main() -> int:
-    cbz_path = next((arg for arg in sys.argv[1:] if arg.lower().endswith(".cbz")), None)
-    if not cbz_path or not Path(cbz_path).is_file():
+    archive_path = next((arg for arg in sys.argv[1:] if arg.lower().endswith((".cbz", ".cbx"))), None)
+    if not archive_path or not Path(archive_path).is_file():
         app = QApplication(sys.argv[:1])
-        QMessageBox.information(None, "ComicBox Reader", "请通过双击 CBZ 文件或从 ComicBox 漫画库打开漫画。")
+        QMessageBox.information(None, "ComicBox Reader", "请通过双击 CBZ/CBX 文件或从 ComicBox 漫画库打开漫画。")
         return 2
     app = QApplication(sys.argv[:1])
     app.setApplicationName("ComicBox Reader")
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
-    window = ComicReader(standalone_path=cbz_path)
+    window = ComicReader(standalone_path=archive_path)
     window.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
     window.show()
     return app.exec()

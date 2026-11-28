@@ -1,4 +1,4 @@
-#define MyAppName "ComicBox"
+﻿#define MyAppName "ComicBox"
 #define MyAppVersion GetEnv("APP_VERSION")
 #if MyAppVersion == ""
   #define MyAppVersion "0.3.7"
@@ -47,12 +47,12 @@ Root: HKCR; Subkey: "ComicBox.CBZ\DefaultIcon"; ValueType: string; ValueName: ""
 Root: HKCR; Subkey: "ComicBox.CBZ\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader\ComicBoxReader.exe"" ""%1"""
 Root: HKCR; Subkey: ".cbz"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBZ"; Tasks: cbzassoc; Flags: uninsdeletevalue
 
-[Run]
-Filename: "{app}\ComicBox.exe"; Description: "启动 ComicBox"; Flags: postinstall nowait skipifsilent
-
 ; CBX native archive association
 Root: HKCR; Subkey: ".cbx\OpenWithProgids"; ValueType: string; ValueName: "ComicBox.CBX"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCR; Subkey: "ComicBox.CBX"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBX 漫画"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "ComicBox.CBX\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ComicBox.exe,0"
 Root: HKCR; Subkey: "ComicBox.CBX\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader\ComicBoxReader.exe"" ""%1"""
 Root: HKCR; Subkey: ".cbx"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBX"; Tasks: cbxassoc; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\ComicBox.exe"; Description: "启动 ComicBox"; Flags: postinstall nowait skipifsilent

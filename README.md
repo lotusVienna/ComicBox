@@ -1,4 +1,4 @@
-# ComicBox v0.3.7
+﻿# ComicBox v0.3.8
 
 Windows CBZ comic reader and library manager.
 
@@ -85,3 +85,8 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 ### Test status
 - `python -m py_compile comicbox/*.py run.py reader_run.py` — passed.
 - `python -m unittest discover -s tests -v` — passed (3 tests).
+
+
+## v0.3.8 — Installer registry fix
+- 修复 CBX 文件关联注册项误放在 `[Run]` 区段导致 Inno Setup 编译失败的问题。
+- 将 CBX 注册表项移入 `[Registry]` 区段，启动程序项保留在 `[Run]`。

@@ -1,17 +1,29 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .reader import ComicReader
 from .updater import find_update, download_and_install
 
 
+def resource_path(relative_path: str) -> str:
+    """Resolve assets both in development and inside a PyInstaller bundle."""
+    base_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return str(base_path / relative_path)
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ComicBox")
+    app.setWindowIcon(QIcon(resource_path("assets/comicbox.png")))
+
     window = ComicReader()
+    window.setWindowIcon(QIcon(resource_path("assets/comicbox.png")))
     window.show()
 
     def check_updates():

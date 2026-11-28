@@ -1,6 +1,10 @@
-# ComicBox 
+# ComicBox
 
 一个轻量级 Windows CBZ 阅读器。第一阶段只专注于：能运行、快速打开 CBZ、流畅翻页。
+
+## 品牌图标
+
+采用用户选定的第 5 款橙色 CB 字母图标。`assets/comicbox.ico` 用于 Windows EXE 图标，`assets/comicbox.png` 用于应用窗口和任务栏图标。
 
 ## 当前功能
 
@@ -11,6 +15,8 @@
 - 左右方向键、PageUp/PageDown、空格翻页
 - 鼠标滚轮翻页
 - 图片适应窗口、F11 全屏
+- 底部页面缩略图条：显示当前页附近页面，点击缩略图跳转
+- 缩略图大小滑块：可调节缩略图尺寸（64–180 px）
 - 仅缓存当前页附近的少量页面
 - GitHub Releases 自动检查更新；确认后下载并运行安装程序
 

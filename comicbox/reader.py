@@ -6,10 +6,11 @@ import zipfile
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QPixmap, QImageReader
+from PySide6.QtGui import QPixmap, QImageReader, QIcon
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
-    QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy
+    QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
+    QScrollArea, QSlider, QToolButton
 )
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -33,6 +34,9 @@ class ComicReader(QMainWindow):
         self.page_index = 0
         self._pixmap: QPixmap | None = None
         self._cache: dict[int, QPixmap] = {}
+        self._thumb_cache: dict[int, QPixmap] = {}
+        self._thumb_buttons: dict[int, QToolButton] = {}
+        self._thumb_size = 100
         self._recent: list[str] = []
         self._settings_path = Path.home() / "AppData" / "Roaming" / "ComicBox" / "recent.txt"
         self._settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,12 +79,50 @@ class ComicReader(QMainWindow):
         left_layout.addWidget(add_button)
         left.setMinimumWidth(210)
 
+        reader_area = QWidget()
+        reader_layout = QVBoxLayout(reader_area)
+        reader_layout.setContentsMargins(0, 0, 0, 0)
+        reader_layout.setSpacing(6)
+
         self.page_label = QLabel("ComicBox")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.page_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.page_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.page_label.setMinimumHeight(220)
         self.page_label.setStyleSheet("background:#17191d;color:#aeb4bf;")
+        reader_layout.addWidget(self.page_label, 1)
+
+        thumb_bar = QWidget()
+        thumb_layout = QHBoxLayout(thumb_bar)
+        thumb_layout.setContentsMargins(8, 2, 8, 6)
+        thumb_layout.setSpacing(8)
+        thumb_layout.addWidget(QLabel("缩略图"))
+        self.thumb_size_slider = QSlider(Qt.Orientation.Horizontal)
+        self.thumb_size_slider.setRange(64, 160)
+        self.thumb_size_slider.setValue(self._thumb_size)
+        self.thumb_size_slider.setFixedWidth(130)
+        self.thumb_size_slider.setToolTip("调整页面缩略图大小")
+        self.thumb_size_slider.valueChanged.connect(self._change_thumb_size)
+        thumb_layout.addWidget(self.thumb_size_slider)
+        self.thumb_size_value = QLabel(f"{self._thumb_size}px")
+        self.thumb_size_value.setMinimumWidth(42)
+        thumb_layout.addWidget(self.thumb_size_value)
+
+        self.thumb_scroll = QScrollArea()
+        self.thumb_scroll.setWidgetResizable(True)
+        self.thumb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.thumb_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.thumb_scroll.setFixedHeight(int(self._thumb_size * 1.42) + 48)
+        self.thumb_scroll.setStyleSheet("QScrollArea { background:#191c21; border:1px solid #3b414b; }")
+        self.thumb_container = QWidget()
+        self.thumb_layout = QHBoxLayout(self.thumb_container)
+        self.thumb_layout.setContentsMargins(6, 4, 6, 4)
+        self.thumb_layout.setSpacing(6)
+        self.thumb_scroll.setWidget(self.thumb_container)
+        thumb_layout.addWidget(self.thumb_scroll, 1)
+        reader_layout.addWidget(thumb_bar)
+
         splitter.addWidget(left)
-        splitter.addWidget(self.page_label)
+        splitter.addWidget(reader_area)
         splitter.setStretchFactor(1, 1)
         self.setCentralWidget(splitter)
 
@@ -142,6 +184,7 @@ class ComicReader(QMainWindow):
         self.pages = pages
         self.page_index = 0
         self._cache.clear()
+        self._thumb_cache.clear()
         self._recent = [path] + [p for p in self._recent if p != path]
         self._save_recent()
         self._refresh_recent()
@@ -163,6 +206,76 @@ class ComicReader(QMainWindow):
                 del self._cache[key]
         return pixmap
 
+    def _change_thumb_size(self, value: int):
+        self._thumb_size = value
+        self.thumb_size_value.setText(f"{value}px")
+        self.thumb_scroll.setFixedHeight(int(value * 1.42) + 48)
+        self._thumb_cache.clear()
+        if self.archive:
+            self._refresh_thumbnails()
+
+    def _thumbnail_pixmap(self, index: int) -> QPixmap:
+        cached = self._thumb_cache.get(index)
+        if cached is not None:
+            return cached
+        if not self.archive:
+            return QPixmap()
+        image = QPixmap()
+        image.loadFromData(self.archive.read(self.pages[index]))
+        if image.isNull():
+            return QPixmap()
+        thumb = image.scaled(
+            self._thumb_size, int(self._thumb_size * 1.42),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self._thumb_cache[index] = thumb
+        # Keep thumbnail memory bounded for very large CBZ files.
+        if len(self._thumb_cache) > 80:
+            for old_index in list(self._thumb_cache)[:40]:
+                del self._thumb_cache[old_index]
+        return thumb
+
+    def _refresh_thumbnails(self):
+        while self.thumb_layout.count():
+            item = self.thumb_layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+        self._thumb_buttons.clear()
+        if not self.archive or not self.pages:
+            return
+
+        # Render only a small window around the current page; never decode the full archive.
+        start = max(0, self.page_index - 5)
+        end = min(len(self.pages), self.page_index + 7)
+        for index in range(start, end):
+            button = QToolButton()
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setIcon(QIcon(self._thumbnail_pixmap(index)))
+            button.setIconSize(QSize(self._thumb_size, int(self._thumb_size * 1.42)))
+            button.setText(str(index + 1))
+            button.setFixedWidth(self._thumb_size + 20)
+            button.setStyleSheet(
+                "QToolButton { color:#dce2ec; background:#252a32; border:1px solid #424a56; "
+                "border-radius:4px; padding:3px; }"
+                "QToolButton:checked { border:2px solid #1685ff; background:#263b55; }"
+            )
+            button.setCheckable(True)
+            button.setChecked(index == self.page_index)
+            button.clicked.connect(lambda checked=False, page=index: self._jump_to_page(page))
+            self.thumb_layout.addWidget(button)
+            self._thumb_buttons[index] = button
+        self.thumb_layout.addStretch(1)
+        current = self._thumb_buttons.get(self.page_index)
+        if current:
+            self.thumb_scroll.ensureWidgetVisible(current)
+
+    def _jump_to_page(self, index: int):
+        if 0 <= index < len(self.pages):
+            self.page_index = index
+            self._show_page()
+
     def _show_page(self):
         if not self.archive or not self.pages:
             return
@@ -173,6 +286,7 @@ class ComicReader(QMainWindow):
             self.status.setText(
                 f"  {name}    {self.page_index + 1} / {len(self.pages)}"
             )
+            self._refresh_thumbnails()
             # Warm the next page without decoding the entire archive.
             next_index = self.page_index + 1
             if next_index < len(self.pages):

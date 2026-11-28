@@ -7,7 +7,7 @@ if not exist .venv (
 call .venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox run.py
+pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" run.py
 echo.
 echo Build complete: dist\ComicBox.exe
 echo To create the installer, install Inno Setup 6 and run:

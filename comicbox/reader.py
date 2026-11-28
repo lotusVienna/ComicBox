@@ -314,22 +314,29 @@ class ComicReader(QMainWindow):
             self._start_animation(raw, Path(self.pages[index]).suffix.lower())
 
     def _rebuild_thumbnail_strip(self):
+        # Rebuild a real, fixed-width horizontal strip. The previous implementation
+        # relied on child geometry immediately after layout creation; Qt may not
+        # have assigned those geometries yet, leaving the lazy-loader with no items.
         while self.thumb_layout.count():
             item = self.thumb_layout.takeAt(0)
             widget = item.widget()
             if widget:
                 widget.deleteLater()
         self._thumb_buttons.clear()
+        self._thumb_cache.clear()
+        self._thumb_pending.clear()
         if not self.pages:
-            self.thumb_container.resize(0, self.thumb_scroll.viewport().height())
+            self.thumb_container.setFixedSize(1, self.thumb_scroll.viewport().height())
             return
+
         button_width = self._thumb_size + 18
-        item_height = int(self._thumb_size * 1.45) + 27
+        item_height = int(self._thumb_size * 1.55) + 27
         for index in range(len(self.pages)):
-            button = QToolButton()
+            button = QToolButton(self.thumb_container)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             button.setIconSize(QSize(self._thumb_size, int(self._thumb_size * 1.35)))
             button.setText(str(index + 1))
+            button.setToolTip(f"第 {index + 1} 页")
             button.setFixedSize(button_width, item_height)
             button.setCheckable(True)
             button.setChecked(index == self.page_index)
@@ -337,12 +344,16 @@ class ComicReader(QMainWindow):
             button.clicked.connect(lambda checked=False, page=index: self._jump_to_page(page))
             self.thumb_layout.addWidget(button)
             self._thumb_buttons.append(button)
-        # Force layout geometry to be calculated before the scroll area asks
-        # for visible thumbnails. The loader itself uses scroll offsets, so it
-        # does not depend on child geometry being ready.
+
+        # Force the scroll area's child to have the complete strip width, rather
+        # than depending on a not-yet-activated layout sizeHint.
+        margins = self.thumb_layout.contentsMargins()
+        spacing = self.thumb_layout.spacing()
+        total_width = margins.left() + margins.right() + len(self.pages) * button_width + max(0, len(self.pages) - 1) * spacing
+        total_height = margins.top() + margins.bottom() + item_height
+        self.thumb_container.setFixedSize(total_width, total_height)
+        self.thumb_container.updateGeometry()
         self.thumb_layout.activate()
-        self.thumb_container.adjustSize()
-        self.thumb_container.setFixedSize(self.thumb_layout.sizeHint())
         QTimer.singleShot(50, self._load_visible_thumbnails)
 
     def _set_thumbnail_icon(self, index: int):
@@ -356,28 +367,22 @@ class ComicReader(QMainWindow):
         self._thumb_buttons[index].setIcon(QIcon(scaled))
 
     def _load_visible_thumbnails(self, *_):
-        """Schedule thumbnails by scroll offset, not child geometry.
-
-        QToolButton.geometry() may still be empty/zero immediately after a
-        QScrollArea's widget/layout is rebuilt. Using it here could produce an
-        empty visible set and leave the entire thumbnail strip blank.
-        """
         if not self._thumb_buttons or not self.pages:
             return
-
+        # Compute visible indices from the scroll offset and known fixed item stride.
+        # This is deterministic even before Qt has populated every child geometry.
         bar = self.thumb_scroll.horizontalScrollBar()
-        item_step = self._thumb_size + 18 + self.thumb_layout.spacing()
-        if item_step <= 0:
-            item_step = 71
-
-        first_visible = max(0, bar.value() // item_step)
-        visible_count = max(1, (self.thumb_scroll.viewport().width() + item_step - 1) // item_step)
-
-        # Load a few items before/after the viewport to keep scrolling smooth.
-        start = max(0, first_visible - 2)
-        end = min(len(self.pages), first_visible + visible_count + 8)
+        margins = self.thumb_layout.contentsMargins()
+        stride = self._thumb_size + 18 + self.thumb_layout.spacing()
+        first = max(0, (bar.value() - margins.left()) // max(1, stride))
+        visible_count = (self.thumb_scroll.viewport().width() // max(1, stride)) + 2
+        start = max(0, first - 3)
+        end = min(len(self.pages), first + visible_count + 10)
+        # Always include the current page so its thumbnail is available after navigation.
+        start = min(start, self.page_index)
+        end = max(end, self.page_index + 1)
         for index in range(start, end):
-            if index not in self._thumb_cache and index not in self._thumb_pending:
+            if index not in self._thumb_cache:
                 self._schedule_worker(index, "thumb")
 
     def _jump_to_page(self, index: int):

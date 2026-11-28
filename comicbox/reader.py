@@ -143,37 +143,83 @@ class ComicReader(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
-        # Home: all registered series.
+        # Home: compact navigation rail + recursive CBZ series library.
         self.home_page = QWidget()
-        home_layout = QVBoxLayout(self.home_page)
-        home_layout.setContentsMargins(28, 22, 28, 22)
-        home_layout.setSpacing(18)
+        home_root = QHBoxLayout(self.home_page)
+        home_root.setContentsMargins(0, 0, 0, 0)
+        home_root.setSpacing(0)
+        self.home_sidebar = QWidget()
+        self.home_sidebar.setFixedWidth(205)
+        self.home_sidebar.setStyleSheet("background:#191d24;border-right:1px solid #303743;")
+        side_layout = QVBoxLayout(self.home_sidebar)
+        side_layout.setContentsMargins(16, 20, 16, 16)
+        side_layout.setSpacing(10)
+        brand = QLabel("🟧  ComicBox")
+        brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
+        side_layout.addWidget(brand)
+        self.home_nav_button = QPushButton("⌂  首页")
+        self.home_nav_button.setStyleSheet("text-align:left;background:#75400f;border:0;padding:11px 14px;font-weight:600;")
+        side_layout.addWidget(self.home_nav_button)
+        recent_nav = QPushButton("◷  最近阅读")
+        recent_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        recent_nav.clicked.connect(lambda: QMessageBox.information(self, "最近阅读", "最近阅读记录可从设置和阅读历史中查看。"))
+        side_layout.addWidget(recent_nav)
+        fav_nav = QPushButton("☆  收藏")
+        fav_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        fav_nav.clicked.connect(lambda: QMessageBox.information(self, "收藏", "收藏功能将在后续版本完善。"))
+        side_layout.addWidget(fav_nav)
+        side_layout.addSpacing(8)
+        side_layout.addWidget(QLabel("漫画目录"))
+        self.library_path_label = QLabel("尚未添加目录")
+        self.library_path_label.setWordWrap(True)
+        self.library_path_label.setStyleSheet("color:#aab2bf;padding:4px 8px;")
+        side_layout.addWidget(self.library_path_label)
+        side_layout.addStretch(1)
+        self.sidebar_settings_button = QToolButton()
+        self.sidebar_settings_button.setText("⚙  设置")
+        self.sidebar_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.sidebar_settings_button.setMenu(self._create_settings_menu())
+        self.sidebar_settings_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.sidebar_settings_button.setStyleSheet("text-align:left;padding:10px 12px;")
+        side_layout.addWidget(self.sidebar_settings_button)
+        home_root.addWidget(self.home_sidebar)
+
+        home_main = QWidget()
+        home_layout = QVBoxLayout(home_main)
+        home_layout.setContentsMargins(24, 20, 24, 18)
+        home_layout.setSpacing(14)
         home_header = QHBoxLayout()
-        brand = QLabel("ComicBox")
-        brand.setStyleSheet("font-size:26px;font-weight:700;color:#f5f6f8;")
-        home_header.addWidget(brand)
+        heading_box = QVBoxLayout()
+        heading = QLabel("漫画库")
+        heading.setStyleSheet("font-size:25px;font-weight:700;color:#f5f6f8;")
+        heading_box.addWidget(heading)
+        self.home_hint = QLabel("0 个系列 · 0 本漫画")
+        self.home_hint.setStyleSheet("color:#aab2bf;font-size:13px;")
+        heading_box.addWidget(self.home_hint)
+        home_header.addLayout(heading_box)
         home_header.addStretch(1)
-        self.add_series_button = QPushButton("＋ 添加系列")
+        self.refresh_library_button = QPushButton("⟳  刷新")
+        self.refresh_library_button.clicked.connect(self._refresh_recent)
+        home_header.addWidget(self.refresh_library_button)
+        self.add_series_button = QPushButton("＋  添加目录")
         self.add_series_button.clicked.connect(self.open_folder_dialog)
         home_header.addWidget(self.add_series_button)
         self.home_settings_button = QToolButton()
-        self.home_settings_button.setText("⚙ 设置")
+        self.home_settings_button.setText("⚙")
         self.home_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.home_settings_button.setMenu(self._create_settings_menu())
         home_header.addWidget(self.home_settings_button)
         home_layout.addLayout(home_header)
-        self.home_hint = QLabel("你的漫画系列")
-        self.home_hint.setStyleSheet("color:#9ba3af;font-size:13px;")
-        home_layout.addWidget(self.home_hint)
         self.home_scroll = QScrollArea()
         self.home_scroll.setWidgetResizable(True)
         self.home_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.home_content = QWidget()
         self.home_grid = QGridLayout(self.home_content)
-        self.home_grid.setContentsMargins(2, 4, 2, 4)
-        self.home_grid.setSpacing(20)
+        self.home_grid.setContentsMargins(2, 6, 2, 6)
+        self.home_grid.setSpacing(18)
         self.home_scroll.setWidget(self.home_content)
         home_layout.addWidget(self.home_scroll, 1)
+        home_root.addWidget(home_main, 1)
         self.stack.addWidget(self.home_page)
 
         # Series: one card per CBZ. Cards remain separate even if names repeat.
@@ -359,7 +405,7 @@ class ComicReader(QMainWindow):
             return
         self._stop_animation()
         self._recent = []
-        self._library_data = {"series": {}, "progress": {}}
+        self._library_data = {"roots": [], "series": {}, "progress": {}}
         self.series_root = None
         self.series_items = []
         self.archive_path = None
@@ -390,7 +436,8 @@ class ComicReader(QMainWindow):
             pix = QPixmap(cover)
             if not pix.isNull():
                 return pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        return self._volume_cover_pixmap(folder, size)
+        direct_cbz = sorted((p for p in Path(folder).glob("*.cbz") if p.is_file()), key=lambda p: natural_key(p.name))
+        return self._volume_cover_pixmap(str(direct_cbz[0]), size) if direct_cbz else QPixmap()
 
     def _volume_cover_pixmap(self, archive_path: str, size: QSize = QSize(150, 205)):
         try:
@@ -412,13 +459,13 @@ class ComicReader(QMainWindow):
 
     def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = ""):
         card = QFrame()
-        card.setFixedWidth(174)
+        card.setFixedWidth(250)
         card.setStyleSheet("QFrame { background:#292e36; border:1px solid #39414c; border-radius:10px; } QFrame:hover { background:#343b46; border:1px solid #687587; }")
         layout = QVBoxLayout(card)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
         image = QLabel()
-        image.setFixedSize(152, 190)
+        image.setFixedSize(228, 190)
         image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         image.setStyleSheet("background:#191c21;border:0;border-radius:5px;")
         if not cover.isNull():
@@ -435,36 +482,72 @@ class ComicReader(QMainWindow):
         layout.addWidget(name)
         if subtitle:
             sub = QLabel(subtitle)
+            sub.setWordWrap(True)
             sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             sub.setStyleSheet("font-size:11px;color:#929ba8;border:0;background:transparent;")
             layout.addWidget(sub)
         card.mousePressEvent = lambda event: callback() if event.button() == Qt.MouseButton.LeftButton else None
         return card
 
+    def _scan_series_directories(self, root: str) -> list[Path]:
+        """Return every directory containing direct-child CBZ files.
+
+        A parent directory without its own CBZ is never shown as a series;
+        traversal continues so qualifying descendants are still discovered.
+        """
+        root_path = Path(root).resolve()
+        found: list[Path] = []
+        if not root_path.is_dir():
+            return found
+        for current, dirs, files in os.walk(root_path):
+            dirs[:] = sorted([d for d in dirs if not d.startswith(".")], key=natural_key)
+            if any(name.lower().endswith(".cbz") for name in files):
+                found.append(Path(current).resolve())
+        return found
+
     def _refresh_recent(self):
         self._clear_grid(self.home_grid)
-        folders = []
-        for path in self._recent:
-            p = Path(path)
-            if p.is_dir() and path not in folders:
-                folders.append(str(p.resolve()))
-        # Include every previously registered series from library.json, not only
-        # the last few paths opened in recent.txt.
-        for saved_path in self._library_data.get("series", {}):
-            saved = Path(saved_path)
-            if saved.is_dir() and str(saved.resolve()) not in folders:
-                folders.append(str(saved.resolve()))
-        self._recent = folders + [p for p in self._recent if Path(p).is_file()]
+        roots = []
+        for value in self._library_data.get("roots", []):
+            path = Path(value)
+            if path.is_dir() and str(path.resolve()) not in roots:
+                roots.append(str(path.resolve()))
+        # Backward compatibility: previously added folders/series become scan roots.
+        for value in self._recent:
+            path = Path(value)
+            if path.is_dir() and str(path.resolve()) not in roots:
+                roots.append(str(path.resolve()))
+        for value in self._library_data.get("series", {}):
+            path = Path(value)
+            if path.is_dir() and str(path.resolve()) not in roots:
+                roots.append(str(path.resolve()))
+        self._recent = roots + [v for v in self._recent if Path(v).is_file()]
+        records: dict[str, Path] = {}
+        for root in roots:
+            for folder in self._scan_series_directories(root):
+                records[str(folder)] = folder
+        # Keep stable natural path order; same folder name in different paths remains distinct.
+        folders = sorted(records.values(), key=lambda p: (natural_key(p.name), natural_key(str(p))))
+        total_cbz = 0
+        for folder in folders:
+            own_files = [p for p in folder.glob("*.cbz") if p.is_file()]
+            total_cbz += len(own_files)
+        self.home_hint.setText(f"{len(folders)} 个系列 · {total_cbz} 本漫画")
+        self.library_path_label.setText("\n".join(Path(r).name or r for r in roots[:5]) if roots else "尚未添加目录")
         if not folders:
-            self.home_hint.setText("还没有系列。点击右上角「添加系列」选择包含 CBZ 的文件夹。")
+            self.home_hint.setText("0 个系列 · 0 本漫画   |   添加一个漫画目录，自动扫描其中所有 CBZ")
             return
-        self.home_hint.setText(f"已添加 {len(folders)} 个系列")
-        columns = max(1, min(6, self.width() // 210))
+        columns = max(1, min(5, max(1, self.home_scroll.viewport().width()) // 270))
         for index, folder in enumerate(folders):
-            name = Path(folder).name
-            cbz_count = sum(1 for p in Path(folder).glob("*.cbz") if p.is_file())
-            card = self._make_cover_card(name, self._series_cover_pixmap(folder),
-                                         lambda f=folder: self.open_folder(f), f"{cbz_count} 本漫画")
+            own_files = [p for p in folder.glob("*.cbz") if p.is_file()]
+            descendant_series = [p for p in folders if p != folder and folder in p.parents]
+            name = folder.name
+            subtitle = f"{len(own_files)} 本漫画"
+            if descendant_series:
+                subtitle += f" · {len(descendant_series)} 个子系列"
+            subtitle += f"\n📁 {folder}"
+            card = self._make_cover_card(name, self._series_cover_pixmap(str(folder)),
+                                         lambda f=str(folder): self.open_folder(f), subtitle)
             self.home_grid.addWidget(card, index // columns, index % columns)
         self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)
 
@@ -480,10 +563,12 @@ class ComicReader(QMainWindow):
             cover = self._volume_cover_pixmap(path)
             card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), "CBZ")
             self.volume_grid.addWidget(card, index // columns, index % columns)
-        child_dirs = sorted((p for p in Path(self.series_root).iterdir() if p.is_dir()), key=lambda p: natural_key(p.name))
+        child_dirs = [p for p in self._scan_series_directories(self.series_root)
+                      if p != Path(self.series_root).resolve()]
+        child_dirs.sort(key=lambda p: (len(p.parts), natural_key(str(p))))
         offset = len(files)
         for child_index, child in enumerate(child_dirs):
-            child_cbz = list(child.glob("*.cbz"))
+            child_cbz = [p for p in child.glob("*.cbz") if p.is_file()]
             child_card = self._make_cover_card(child.name, self._series_cover_pixmap(str(child)),
                                                lambda f=str(child): self.open_folder(f),
                                                f"{len(child_cbz)} 本漫画 · 子系列")
@@ -732,10 +817,14 @@ class ComicReader(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "添加漫画系列文件夹", "")
         if folder:
             folder = str(Path(folder).resolve())
+            roots = self._library_data.setdefault("roots", [])
+            if folder not in roots:
+                roots.append(folder)
             self._recent = [folder] + [p for p in self._recent if p != folder]
+            self._save_library_data()
             self._save_recent()
             self._refresh_recent()
-            self.status.setText(f"已添加系列：{Path(folder).name}")
+            self.status.setText(f"已添加漫画目录：{Path(folder).name}")
 
     def open_folder(self, folder: str):
         folder_path = Path(folder)

@@ -16,12 +16,12 @@ from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
-    QScrollArea, QSlider, QToolButton, QFrame,
+    QScrollArea, QToolButton,
 )
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 ANIMATED_EXTENSIONS = {".gif", ".webp"}
-THUMB_MAX_SIZE = 160
+THUMB_MAX_SIZE = 48
 
 
 def natural_key(value: str):
@@ -80,6 +80,19 @@ class ImageWorker(QRunnable):
             self.signals.finished.emit(self.index, self.archive_path, self.mode, None, None, str(exc))
 
 
+class ThumbnailScrollArea(QScrollArea):
+    """Horizontal thumbnail navigation without displaying a scrollbar."""
+    def wheelEvent(self, event):
+        delta = event.angleDelta()
+        amount = delta.x() if delta.x() else delta.y()
+        if amount:
+            bar = self.horizontalScrollBar()
+            bar.setValue(bar.value() - amount)
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+
 class ComicReader(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -89,7 +102,7 @@ class ComicReader(QMainWindow):
         self.pages: list[str] = []
         self.page_index = 0
         self._recent: list[str] = []
-        self._thumb_size = 96
+        self._thumb_size = 48
         self._thumb_buttons: list[QToolButton] = []
         self._thumb_cache: OrderedDict[int, QPixmap] = OrderedDict()
         self._thumb_pending: set[int] = set()
@@ -123,6 +136,8 @@ class ComicReader(QMainWindow):
             button = QPushButton(label)
             button.clicked.connect(callback)
             toolbar.addWidget(button)
+        self.check_update_button = QPushButton("检查更新")
+        toolbar.addWidget(self.check_update_button)
         self.status = QLabel("打开一个 CBZ 文件开始阅读")
         toolbar.addWidget(self.status)
 
@@ -155,21 +170,10 @@ class ComicReader(QMainWindow):
         thumb_layout = QHBoxLayout(thumb_bar)
         thumb_layout.setContentsMargins(8, 2, 8, 6)
         thumb_layout.setSpacing(8)
-        thumb_layout.addWidget(QLabel("缩略图大小"))
-        self.thumb_size_slider = QSlider(Qt.Orientation.Horizontal)
-        self.thumb_size_slider.setRange(48, 160)
-        self.thumb_size_slider.setValue(self._thumb_size)
-        self.thumb_size_slider.setFixedWidth(150)
-        self.thumb_size_slider.setToolTip("调整缩略图大小")
-        self.thumb_size_slider.valueChanged.connect(self._change_thumb_size)
-        thumb_layout.addWidget(self.thumb_size_slider)
-        self.thumb_size_value = QLabel(f"{self._thumb_size}px")
-        self.thumb_size_value.setMinimumWidth(44)
-        thumb_layout.addWidget(self.thumb_size_value)
-
-        self.thumb_scroll = QScrollArea()
+        self.thumb_scroll = ThumbnailScrollArea()
         self.thumb_scroll.setWidgetResizable(False)
-        self.thumb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Hide the native horizontal scrollbar/slider while retaining wheel navigation.
+        self.thumb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.thumb_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.thumb_scroll.setFixedHeight(int(self._thumb_size * 1.55) + 34)
         self.thumb_scroll.setStyleSheet("QScrollArea { background:#191c21; border:1px solid #3b414b; }")
@@ -193,8 +197,6 @@ class ComicReader(QMainWindow):
                           padding:6px 10px; color:#f2f4f8; }
             QPushButton:hover { background:#4a5260; }
             QListWidget { background:#191c21; border:1px solid #3b414b; }
-            QSlider::groove:horizontal { height:5px; background:#59616d; }
-            QSlider::handle:horizontal { background:#1685ff; width:12px; margin:-5px 0; border-radius:6px; }
         """)
 
     def _build_navigation_shortcuts(self):
@@ -368,19 +370,6 @@ class ComicReader(QMainWindow):
         for index in range(start, end):
             if index not in self._thumb_cache:
                 self._schedule_worker(index, "thumb")
-
-    def _change_thumb_size(self, value: int):
-        self._thumb_size = value
-        self.thumb_size_value.setText(f"{value}px")
-        self.thumb_scroll.setFixedHeight(int(value * 1.55) + 34)
-        for button in self._thumb_buttons:
-            button.setIconSize(QSize(value, int(value * 1.35)))
-            button.setFixedSize(value + 18, int(value * 1.45) + 27)
-        self.thumb_container.adjustSize()
-        self.thumb_container.setFixedSize(self.thumb_layout.sizeHint())
-        for index in list(self._thumb_cache):
-            self._set_thumbnail_icon(index)
-        self._load_visible_thumbnails()
 
     def _jump_to_page(self, index: int):
         if 0 <= index < len(self.pages):

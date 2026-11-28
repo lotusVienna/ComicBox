@@ -1,12 +1,19 @@
 # ComicBox
 
-轻量级 Windows CBZ 阅读器。v0.2.2 重点修复大体量漫画缩略图加载、方向键翻页、WebP/GIF 动图播放和 Windows 图标。
+轻量级 Windows CBZ 阅读器。v0.2.3 固定 48px 缩略图、隐藏底部横向滚动条，并增加手动检查更新按钮。
+
+## v0.2.3 更新
+
+- 缩略图固定为 48px，移除缩略图大小调节滑块。
+- 隐藏缩略图区域底部的横向滚动条；仍可通过鼠标滚轮横向浏览缩略图。
+- 工具栏增加“检查更新”按钮，点击后检查 GitHub 最新 Release；无更新时明确提示。
+- 更新检查改为手动触发，不再启动软件后自动弹出检查窗口。
 
 ## v0.2.2 更新
 
 - 支持 500–1000 张图片的 CBZ：打开时只扫描 ZIP 目录，不解码整本漫画。
 - 缩略图采用后台线程生成，按横向列表可视区域懒加载，并保存到本地磁盘缓存。
-- 缩略图尺寸滑块可调节 48–160px；列表保留全部页面，可滚动到最后一张。
+- 缩略图固定为 48px；列表保留全部页面，可滚动到最后一张。
 - 左右方向键、PageUp/PageDown、空格和 Backspace 固定用于翻页，不再被缩略图横向滚动条抢走。
 - WebP 和 GIF 动图自动播放；离开当前页面后停止动画。缩略图只显示第一帧。
 - 静态页面在后台解码，当前页附近预加载，避免一次性解码大量图片。
@@ -42,7 +49,7 @@ ISCC.exe installer\ComicBox.iss
 
 ## GitHub 发布
 
-仓库配置位于 `comicbox/config.py`。发布新版本时创建并推送对应 Tag，例如 `v0.2.2`。GitHub Actions 会构建 Windows EXE、安装程序并创建 Release。
+仓库配置位于 `comicbox/config.py`。发布新版本时创建并推送对应 Tag，例如 `v0.2.3`。GitHub Actions 会构建 Windows EXE、安装程序并创建 Release。
 
 自动更新从公开 GitHub Releases 下载 `ComicBox-Setup.exe`。私有仓库尚未配置 API 身份验证。
 

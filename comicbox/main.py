@@ -3,7 +3,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -30,6 +29,7 @@ def main():
         try:
             update = find_update()
             if not update:
+                QMessageBox.information(window, "检查更新", "当前已是最新版本。")
                 return
             answer = QMessageBox.question(
                 window,
@@ -44,7 +44,7 @@ def main():
             # Update checking is non-blocking and must never prevent reading.
             QMessageBox.warning(window, "检查更新失败", f"软件仍可正常使用。\n{exc}")
 
-    QTimer.singleShot(1800, check_updates)
+    window.check_update_button.clicked.connect(check_updates)
     return app.exec()
 
 

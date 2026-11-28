@@ -852,7 +852,7 @@ class ComicReader(QMainWindow):
             action.triggered.connect(callback)
             self.addAction(action)
         # Numpad +/- adjust the interval while reading a standalone CBZ.
-        for sequence, delta in (("Num+", -1), ("Num-", 1)):
+        for sequence, delta in (("Num+", 1), ("Num-", -1)):
             action = QAction(self)
             action.setShortcut(QKeySequence(sequence))
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
@@ -1168,7 +1168,7 @@ class ComicReader(QMainWindow):
     def _build_navigation_shortcuts(self):
         defaults = {
             "back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H",
-            "fullscreen": "F11", "slower": "Num-", "faster": "Num+",
+            "fullscreen": "F11", "slower": "Num+", "faster": "Num-",
         }
         saved = self._library_data.get("shortcuts", {})
         for old_action in self._shortcut_actions.values():
@@ -1207,8 +1207,8 @@ class ComicReader(QMainWindow):
         dialog.setWindowTitle("快捷键设置")
         form = QFormLayout(dialog)
         labels = {"back": "返回上一个界面", "home": "返回首页", "sidebar": "隐藏 / 显示左侧列表",
-                  "fullscreen": "全屏 / 退出全屏", "slower": "幻灯片减速", "faster": "幻灯片加速"}
-        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "fullscreen": "F11", "slower": "Num-", "faster": "Num+"}
+                  "fullscreen": "全屏 / 退出全屏", "slower": "幻灯片减速（数字键盘 +）", "faster": "幻灯片加速（数字键盘 -）"}
+        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "fullscreen": "F11", "slower": "Num+", "faster": "Num-"}
         edits = {}
         for key, label in labels.items():
             edit = QKeySequenceEdit(self._shortcut_actions[key].shortcut(), dialog)
@@ -1238,7 +1238,7 @@ class ComicReader(QMainWindow):
         if hasattr(self, "slideshow_button"):
             state = "暂停" if self._slideshow_timer.isActive() else "播放"
             self.slideshow_button.setText(f"幻灯片 {self._slideshow_interval}秒 · {state}  Space")
-            self.slideshow_button.setToolTip(f"当前每页停留 {self._slideshow_interval} 秒；数字键盘 + 加速，- 减速")
+            self.slideshow_button.setToolTip(f"当前每页停留 {self._slideshow_interval} 秒；数字键盘 + 减速（增加 1 秒），- 加速（减少 1 秒）")
 
     def _configure_slideshow(self):
         dialog = QDialog(self)

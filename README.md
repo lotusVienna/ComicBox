@@ -1,4 +1,4 @@
-# ComicBox
+# ComicBox 
 
 一个轻量级 Windows CBZ 阅读器。第一阶段只专注于：能运行、快速打开 CBZ、流畅翻页。
 

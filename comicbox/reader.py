@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget,
-    QFrame, QMenu, QScrollBar,
+    QFrame, QMenu, QScrollBar, QKeySequenceEdit, QSpinBox, QFormLayout,
 )
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -88,6 +88,19 @@ class ImageWorker(QRunnable):
             self.signals.finished.emit(self.index, self.archive_path, self.mode, None, None, str(exc))
 
 
+class DoubleClickPageLabel(QLabel):
+    def __init__(self, owner):
+        super().__init__()
+        self.owner = owner
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.owner.toggle_fullscreen()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class ThumbnailScrollArea(QScrollArea):
     """Horizontal thumbnail navigation without displaying a scrollbar."""
     def wheelEvent(self, event):
@@ -113,9 +126,19 @@ class ComicReader(QMainWindow):
         self.series_root: str | None = None
         self.series_items: list[str] = []
         self.series_mode = "continuous"
+        self._navigation_history: list[str] = []
+        self._current_folder: str | None = None
+        self._is_fullscreen = False
+        self._slideshow_timer = QTimer(self)
+        self._slideshow_timer.timeout.connect(self._slideshow_next)
+        self._shortcut_actions: dict[str, QAction] = {}
         self._library_data_path = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "library.json"
         self._library_data_path.parent.mkdir(parents=True, exist_ok=True)
         self._library_data = self._load_library_data()
+        self.browse_mode = str(self._library_data.get("browse_mode", "A"))
+        if self.browse_mode not in {"A", "B", "C"}:
+            self.browse_mode = "A"
+        self._slideshow_interval = max(1, min(120, int(self._library_data.get("slideshow_interval", 5) or 5)))
         self._thumb_size = 48
         self._thumb_buttons: list[QToolButton] = []
         self._thumb_cache: OrderedDict[int, QPixmap] = OrderedDict()
@@ -158,6 +181,7 @@ class ComicReader(QMainWindow):
         brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
         side_layout.addWidget(brand)
         self.home_nav_button = QPushButton("⌂  首页")
+        self.home_nav_button.clicked.connect(self._show_home)
         self.home_nav_button.setStyleSheet("text-align:left;background:#75400f;border:0;padding:11px 14px;font-weight:600;")
         side_layout.addWidget(self.home_nav_button)
         recent_nav = QPushButton("◷  最近阅读")
@@ -170,10 +194,16 @@ class ComicReader(QMainWindow):
         side_layout.addWidget(fav_nav)
         side_layout.addSpacing(8)
         side_layout.addWidget(QLabel("漫画目录"))
-        self.library_path_label = QLabel("尚未添加目录")
+        self.library_path_label = QLabel("漫画库目录")
         self.library_path_label.setWordWrap(True)
         self.library_path_label.setStyleSheet("color:#aab2bf;padding:4px 8px;")
         side_layout.addWidget(self.library_path_label)
+        self.library_root_list = QListWidget()
+        self.library_root_list.setMaximumHeight(220)
+        self.library_root_list.itemClicked.connect(lambda item: self.open_folder(item.data(Qt.ItemDataRole.UserRole)))
+        self.library_root_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.library_root_list.customContextMenuRequested.connect(self._library_root_context_menu)
+        side_layout.addWidget(self.library_root_list)
         side_layout.addStretch(1)
         self.sidebar_settings_button = QToolButton()
         self.sidebar_settings_button.setText("⚙  设置")
@@ -228,8 +258,8 @@ class ComicReader(QMainWindow):
         series_layout.setContentsMargins(24, 18, 24, 22)
         series_layout.setSpacing(16)
         series_header = QHBoxLayout()
-        self.back_home_button = QPushButton("← 首页")
-        self.back_home_button.clicked.connect(self._show_home)
+        self.back_home_button = QPushButton("← 返回")
+        self.back_home_button.clicked.connect(self._go_back)
         series_header.addWidget(self.back_home_button)
         self.series_title_label = QLabel("系列")
         self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
@@ -261,8 +291,8 @@ class ComicReader(QMainWindow):
         reader_root.setSpacing(0)
         reader_header = QHBoxLayout()
         reader_header.setContentsMargins(12, 8, 12, 8)
-        self.reader_home_button = QPushButton("← 返回首页")
-        self.reader_home_button.clicked.connect(self._show_home)
+        self.reader_home_button = QPushButton("← 返回")
+        self.reader_home_button.clicked.connect(self._return_from_reader)
         reader_header.addWidget(self.reader_home_button)
         self.sidebar_toggle_button = QPushButton("收起列表")
         self.sidebar_toggle_button.clicked.connect(self._toggle_sidebar)
@@ -271,12 +301,17 @@ class ComicReader(QMainWindow):
         self.reader_title_label = QLabel("ComicBox")
         self.reader_title_label.setStyleSheet("font-weight:600;font-size:15px;")
         reader_header.addWidget(self.reader_title_label, 1)
+        self.slideshow_button = QPushButton("幻灯片")
+        self.slideshow_button.clicked.connect(self._toggle_slideshow)
+        reader_header.addWidget(self.slideshow_button)
         self.reader_settings_button = QToolButton()
         self.reader_settings_button.setText("⚙ 设置")
         self.reader_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.reader_settings_button.setMenu(self._create_settings_menu())
         reader_header.addWidget(self.reader_settings_button)
-        reader_root.addLayout(reader_header)
+        self.reader_header = QWidget()
+        self.reader_header.setLayout(reader_header)
+        reader_root.addWidget(self.reader_header)
 
         splitter = QSplitter()
         splitter.setChildrenCollapsible(False)
@@ -300,7 +335,8 @@ class ComicReader(QMainWindow):
         reader_layout = QVBoxLayout(reader_area)
         reader_layout.setContentsMargins(0, 0, 0, 0)
         reader_layout.setSpacing(5)
-        self.page_label = QLabel("选择一本 CBZ 开始阅读")
+        self.page_label = DoubleClickPageLabel(self)
+        self.page_label.setText("选择一本 CBZ 开始阅读")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.page_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.page_label.setMinimumHeight(220)
@@ -362,11 +398,22 @@ class ComicReader(QMainWindow):
         search_cover.triggered.connect(self._search_cover)
         upload_cover = menu.addAction("上传系列封面…")
         upload_cover.triggered.connect(self._upload_cover)
+        browse_menu = menu.addMenu("漫画库目录模式")
+        browse_a = browse_menu.addAction("模式 A：完整目录层级")
+        browse_b = browse_menu.addAction("模式 B：纯漫画入口（只显示含 CBZ 的文件夹）")
+        browse_c = browse_menu.addAction("模式 C：手动选择入口目录")
+        browse_a.triggered.connect(lambda: self._set_browse_mode("A"))
+        browse_b.triggered.connect(lambda: self._set_browse_mode("B"))
+        browse_c.triggered.connect(lambda: self._choose_manual_root())
         mode_menu = menu.addMenu("系列阅读模式")
         continuous = mode_menu.addAction("连续阅读（自动进入下一本）")
         independent = mode_menu.addAction("独立阅读（读完返回系列）")
         continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
         independent.triggered.connect(lambda: self._set_series_mode("independent"))
+        slideshow = menu.addAction("幻灯片自动翻页设置…")
+        slideshow.triggered.connect(self._configure_slideshow)
+        shortcuts = menu.addAction("快捷键设置…")
+        shortcuts.triggered.connect(self._configure_shortcuts)
         menu.addSeparator()
         fit = menu.addAction("适应窗口")
         fit.triggered.connect(self.fit_page)
@@ -405,20 +452,32 @@ class ComicReader(QMainWindow):
             return
         self._stop_animation()
         self._recent = []
-        self._library_data = {"roots": [], "series": {}, "progress": {}}
+        self._library_data = {"roots": [], "series": {}, "progress": {}, "browse_mode": "A", "slideshow_interval": 5}
+        self.browse_mode = "A"
+        self._slideshow_interval = 5
+        self._slideshow_timer.stop()
         self.series_root = None
         self.series_items = []
+        self._navigation_history.clear()
+        self._current_folder = None
         self.archive_path = None
         self.pages = []
         self.page_index = 0
         self._settings_path.write_text("", encoding="utf-8")
         self._save_library_data()
+        self._build_navigation_shortcuts()
         self.reader_volume_list.clear()
+        self.library_root_list.clear()
         self._show_home()
         self.status.setText("已初始化：系列列表、最近记录和阅读进度已清空")
 
     def _show_home(self):
         self._stop_animation()
+        self._slideshow_timer.stop()
+        self._navigation_history.clear()
+        self._current_folder = None
+        if self._is_fullscreen:
+            self._leave_fullscreen()
         self.stack.setCurrentWidget(self.home_page)
         self._refresh_recent()
 
@@ -436,7 +495,17 @@ class ComicReader(QMainWindow):
             pix = QPixmap(cover)
             if not pix.isNull():
                 return pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        direct_cbz = sorted((p for p in Path(folder).glob("*.cbz") if p.is_file()), key=lambda p: natural_key(p.name))
+        direct_cbz = self._direct_cbz(folder)
+        if not direct_cbz:
+            try:
+                recursive = []
+                for current, dirs, files in os.walk(folder):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    recursive.extend(Path(current) / name for name in files if name.lower().endswith(".cbz"))
+                direct_cbz = sorted((p.resolve() for p in recursive),
+                                    key=lambda p: natural_key(str(p.relative_to(folder))))
+            except OSError:
+                direct_cbz = []
         return self._volume_cover_pixmap(str(direct_cbz[0]), size) if direct_cbz else QPixmap()
 
     def _volume_cover_pixmap(self, archive_path: str, size: QSize = QSize(150, 205)):
@@ -489,12 +558,28 @@ class ComicReader(QMainWindow):
         card.mousePressEvent = lambda event: callback() if event.button() == Qt.MouseButton.LeftButton else None
         return card
 
-    def _scan_series_directories(self, root: str) -> list[Path]:
-        """Return every directory containing direct-child CBZ files.
+    def _direct_cbz(self, folder: str | Path) -> list[Path]:
+        path = Path(folder)
+        try:
+            return sorted((p.resolve() for p in path.iterdir()
+                           if p.is_file() and p.suffix.lower() == ".cbz"),
+                          key=lambda p: natural_key(p.name))
+        except OSError:
+            return []
 
-        A parent directory without its own CBZ is never shown as a series;
-        traversal continues so qualifying descendants are still discovered.
-        """
+    def _has_comics_recursive(self, folder: str | Path) -> bool:
+        path = Path(folder)
+        if self._direct_cbz(path):
+            return True
+        try:
+            children = sorted((p for p in path.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                              key=lambda p: natural_key(p.name))
+        except OSError:
+            return False
+        return any(self._has_comics_recursive(child) for child in children)
+
+    def _scan_series_directories(self, root: str) -> list[Path]:
+        """Find every directory that directly contains CBZ files (mode B)."""
         root_path = Path(root).resolve()
         found: list[Path] = []
         if not root_path.is_dir():
@@ -512,41 +597,63 @@ class ComicReader(QMainWindow):
             path = Path(value)
             if path.is_dir() and str(path.resolve()) not in roots:
                 roots.append(str(path.resolve()))
-        # Backward compatibility: previously added folders/series become scan roots.
-        for value in self._recent:
-            path = Path(value)
-            if path.is_dir() and str(path.resolve()) not in roots:
-                roots.append(str(path.resolve()))
-        for value in self._library_data.get("series", {}):
-            path = Path(value)
-            if path.is_dir() and str(path.resolve()) not in roots:
-                roots.append(str(path.resolve()))
-        self._recent = roots + [v for v in self._recent if Path(v).is_file()]
+        if not roots:
+            # Migration fallback for older profiles that stored only recent folders.
+            for value in self._recent:
+                path = Path(value)
+                if path.is_dir() and str(path.resolve()) not in roots:
+                    roots.append(str(path.resolve()))
+            if roots:
+                self._library_data["roots"] = roots
+                self._save_library_data()
+        if self.browse_mode == "C":
+            manual = self._library_data.get("manual_root")
+            roots = [str(Path(manual).resolve())] if manual and Path(manual).is_dir() else []
+        self._recent = [v for v in self._recent if Path(v).is_file()]
         records: dict[str, Path] = {}
-        for root in roots:
-            for folder in self._scan_series_directories(root):
-                records[str(folder)] = folder
-        # Keep stable natural path order; same folder name in different paths remains distinct.
+        if self.browse_mode == "B":
+            for root in roots:
+                for folder in self._scan_series_directories(root):
+                    records[str(folder)] = folder
+        else:
+            for root in roots:
+                path = Path(root).resolve()
+                if self._has_comics_recursive(path):
+                    records[str(path)] = path
         folders = sorted(records.values(), key=lambda p: (natural_key(p.name), natural_key(str(p))))
-        total_cbz = 0
-        for folder in folders:
-            own_files = [p for p in folder.glob("*.cbz") if p.is_file()]
-            total_cbz += len(own_files)
-        self.home_hint.setText(f"{len(folders)} 个系列 · {total_cbz} 本漫画")
-        self.library_path_label.setText("\n".join(Path(r).name or r for r in roots[:5]) if roots else "尚未添加目录")
+        if self.browse_mode == "B":
+            total_cbz = sum(len(self._direct_cbz(folder)) for folder in folders)
+        else:
+            seen_cbz = set()
+            for root in roots:
+                for current, dirs, files in os.walk(root):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    seen_cbz.update(str((Path(current) / name).resolve()) for name in files if name.lower().endswith(".cbz"))
+            total_cbz = len(seen_cbz)
+        self.home_hint.setText(f"{len(folders)} 个入口 · {total_cbz} 本漫画")
+        self.library_path_label.setText("漫画库目录")
+        self.library_root_list.clear()
+        for root in roots:
+            item = QListWidgetItem(Path(root).name or root)
+            item.setToolTip(root)
+            item.setData(Qt.ItemDataRole.UserRole, root)
+            if self.browse_mode == "B" and not self._direct_cbz(root):
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+                item.setToolTip(root + "\n纯漫画模式下，此目录没有直接包含 CBZ")
+            self.library_root_list.addItem(item)
         if not folders:
-            self.home_hint.setText("0 个系列 · 0 本漫画   |   添加一个漫画目录，自动扫描其中所有 CBZ")
+            self.home_hint.setText("没有找到漫画 · 添加一个漫画目录，自动扫描其中的 CBZ")
             return
         columns = max(1, min(5, max(1, self.home_scroll.viewport().width()) // 270))
         for index, folder in enumerate(folders):
-            own_files = [p for p in folder.glob("*.cbz") if p.is_file()]
-            descendant_series = [p for p in folders if p != folder and folder in p.parents]
-            name = folder.name
-            subtitle = f"{len(own_files)} 本漫画"
-            if descendant_series:
-                subtitle += f" · {len(descendant_series)} 个子系列"
-            subtitle += f"\n📁 {folder}"
-            card = self._make_cover_card(name, self._series_cover_pixmap(str(folder)),
+            own_files = self._direct_cbz(folder)
+            if self.browse_mode == "B":
+                subtitle = f"{len(own_files)} 本漫画\n📁 {folder}"
+            else:
+                child_count = sum(1 for child in folder.iterdir()
+                                  if child.is_dir() and not child.name.startswith(".") and self._has_comics_recursive(child))
+                subtitle = f"{len(own_files)} 本漫画 · {child_count} 个子目录\n📁 {folder}"
+            card = self._make_cover_card(folder.name, self._series_cover_pixmap(str(folder)),
                                          lambda f=str(folder): self.open_folder(f), subtitle)
             self.home_grid.addWidget(card, index // columns, index % columns)
         self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)
@@ -558,24 +665,28 @@ class ComicReader(QMainWindow):
         self._clear_grid(self.volume_grid)
         files = [p for p in self.series_items if Path(p).is_file() and Path(p).suffix.lower() == ".cbz"]
         columns = max(1, min(6, self.width() // 210))
-        for index, path in enumerate(files):
+        slot = 0
+        for path in files:
             title = Path(path).stem
             cover = self._volume_cover_pixmap(path)
             card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), "CBZ")
-            self.volume_grid.addWidget(card, index // columns, index % columns)
-        child_dirs = [p for p in self._scan_series_directories(self.series_root)
-                      if p != Path(self.series_root).resolve()]
-        child_dirs.sort(key=lambda p: (len(p.parts), natural_key(str(p))))
-        offset = len(files)
-        for child_index, child in enumerate(child_dirs):
-            child_cbz = [p for p in child.glob("*.cbz") if p.is_file()]
-            child_card = self._make_cover_card(child.name, self._series_cover_pixmap(str(child)),
-                                               lambda f=str(child): self.open_folder(f),
-                                               f"{len(child_cbz)} 本漫画 · 子系列")
-            slot = offset + child_index
-            self.volume_grid.addWidget(child_card, slot // columns, slot % columns)
-        total = len(files) + len(child_dirs)
-        self.volume_grid.setRowStretch((total + columns - 1) // columns, 1)
+            self.volume_grid.addWidget(card, slot // columns, slot % columns)
+            slot += 1
+        if self.browse_mode in {"A", "C"}:
+            try:
+                child_dirs = sorted((p.resolve() for p in Path(self.series_root).iterdir()
+                                     if p.is_dir() and not p.name.startswith(".") and self._has_comics_recursive(p)),
+                                    key=lambda p: natural_key(p.name))
+            except OSError:
+                child_dirs = []
+            for child in child_dirs:
+                child_files = self._direct_cbz(child)
+                subtitle = f"{len(child_files)} 本漫画 · 文件夹"
+                card = self._make_cover_card(child.name, self._series_cover_pixmap(str(child)),
+                                             lambda f=str(child): self.open_folder(f), subtitle)
+                self.volume_grid.addWidget(card, slot // columns, slot % columns)
+                slot += 1
+        self.volume_grid.setRowStretch((slot + columns - 1) // columns, 1)
         self.stack.setCurrentWidget(self.series_page)
 
     def _start_reading(self, path: str):
@@ -616,20 +727,177 @@ class ComicReader(QMainWindow):
             self._save_library_data()
             self._show_series_page()
 
+    def _set_browse_mode(self, mode: str):
+        if mode not in {"A", "B", "C"}:
+            return
+        self.browse_mode = mode
+        self._library_data["browse_mode"] = mode
+        self._save_library_data()
+        self._navigation_history.clear()
+        self._show_home()
+        labels = {"A": "完整目录层级", "B": "纯漫画入口", "C": "手动入口目录"}
+        self.status.setText(f"漫画库模式：{labels[mode]}")
+
+    def _choose_manual_root(self):
+        folder = QFileDialog.getExistingDirectory(self, "选择手动入口目录", "")
+        if not folder:
+            return
+        folder = str(Path(folder).resolve())
+        roots = self._library_data.setdefault("roots", [])
+        if folder not in roots:
+            roots.append(folder)
+        self._library_data["manual_root"] = folder
+        self._save_library_data()
+        self._set_browse_mode("C")
+
+    def _return_from_reader(self):
+        self._slideshow_timer.stop()
+        self.slideshow_button.setText("幻灯片")
+        if self._is_fullscreen:
+            self._leave_fullscreen()
+        if self.series_root and Path(self.series_root).is_dir():
+            self._show_series_page()
+        else:
+            self._show_home()
+
+    def _library_root_context_menu(self, position):
+        item = self.library_root_list.itemAt(position)
+        if item is None:
+            return
+        menu = QMenu(self)
+        placeholder = menu.addAction("功能完善中")
+        placeholder.setEnabled(False)
+        menu.exec(self.library_root_list.mapToGlobal(position))
+
+    def _go_back(self):
+        if self.stack.currentWidget() != self.series_page:
+            return
+        if self._navigation_history:
+            previous = self._navigation_history.pop()
+            self._current_folder = previous
+            self.open_folder(previous, push_history=False)
+        else:
+            self._show_home()
+
     def _build_navigation_shortcuts(self):
-        # ApplicationShortcut takes priority over the thumbnail scrollbar's arrow-key handling.
-        bindings = [
-            ("Right", self.next_page), ("Left", self.previous_page),
-            ("PageDown", self.next_page), ("PageUp", self.previous_page),
-            ("Space", self.next_page), ("Backspace", self.previous_page),
-            ("F11", self.toggle_fullscreen),
-        ]
-        for sequence, callback in bindings:
+        defaults = {
+            "back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H",
+            "fullscreen": "F11", "slower": "Num-", "faster": "Num+",
+        }
+        saved = self._library_data.get("shortcuts", {})
+        for old_action in self._shortcut_actions.values():
+            self.removeAction(old_action)
+            old_action.deleteLater()
+        self._shortcut_actions.clear()
+        for key, default in defaults.items():
+            sequence = saved.get(key, default)
             action = QAction(self)
-            action.setShortcut(QKeySequence(sequence))
+            if sequence:
+                action.setShortcut(QKeySequence(sequence))
             action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
-            action.triggered.connect(callback)
+            action.triggered.connect(lambda checked=False, name=key: self._handle_shortcut(name))
             self.addAction(action)
+            self._shortcut_actions[key] = action
+
+    def _handle_shortcut(self, name: str):
+        focus = self.focusWidget()
+        if isinstance(focus, QLineEdit) or (focus is not None and focus.property("comicbox_editing")):
+            return
+        if name == "back":
+            self._go_back()
+        elif name == "home":
+            self._show_home()
+        elif name == "sidebar" and self.stack.currentWidget() == self.reader_page:
+            self._toggle_sidebar()
+        elif name == "fullscreen" and self.stack.currentWidget() == self.reader_page:
+            self.toggle_fullscreen()
+        elif name == "faster":
+            self._adjust_slideshow_speed(-1)
+        elif name == "slower":
+            self._adjust_slideshow_speed(1)
+
+    def _configure_shortcuts(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("快捷键设置")
+        form = QFormLayout(dialog)
+        labels = {"back": "返回上一个界面", "home": "返回首页", "sidebar": "隐藏 / 显示左侧列表",
+                  "fullscreen": "全屏 / 退出全屏", "slower": "幻灯片减速", "faster": "幻灯片加速"}
+        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "fullscreen": "F11", "slower": "Num-", "faster": "Num+"}
+        edits = {}
+        for key, label in labels.items():
+            edit = QKeySequenceEdit(self._shortcut_actions[key].shortcut(), dialog)
+            edits[key] = edit
+            row = QWidget(dialog)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.addWidget(edit, 1)
+            clear_button = QPushButton("清空", row)
+            clear_button.clicked.connect(edit.clear)
+            row_layout.addWidget(clear_button)
+            form.addRow(label, row)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            saved = {}
+            for key, edit in edits.items():
+                sequence = edit.keySequence().toString()
+                saved[key] = sequence
+                self._shortcut_actions[key].setShortcut(QKeySequence(sequence))
+            self._library_data["shortcuts"] = saved
+            self._save_library_data()
+
+    def _configure_slideshow(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("幻灯片自动翻页")
+        layout = QVBoxLayout(dialog)
+        form = QFormLayout()
+        spin = QSpinBox(dialog)
+        spin.setRange(1, 120)
+        spin.setSuffix(" 秒")
+        spin.setValue(self._slideshow_interval)
+        form.addRow("每页停留时间", spin)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._slideshow_interval = spin.value()
+            self._library_data["slideshow_interval"] = self._slideshow_interval
+            self._save_library_data()
+            if self._slideshow_timer.isActive():
+                self._slideshow_timer.start(self._slideshow_interval * 1000)
+
+    def _adjust_slideshow_speed(self, delta: int):
+        self._slideshow_interval = max(1, min(120, self._slideshow_interval + delta))
+        self._library_data["slideshow_interval"] = self._slideshow_interval
+        self._save_library_data()
+        if self._slideshow_timer.isActive():
+            self._slideshow_timer.start(self._slideshow_interval * 1000)
+        self.status.setText(f"幻灯片间隔：{self._slideshow_interval} 秒")
+
+    def _toggle_slideshow(self):
+        if self._slideshow_timer.isActive():
+            self._slideshow_timer.stop()
+            self.slideshow_button.setText("幻灯片")
+            self.status.setText("幻灯片已暂停")
+        elif self.pages:
+            self._slideshow_timer.start(self._slideshow_interval * 1000)
+            self.slideshow_button.setText("暂停幻灯片")
+            self.status.setText(f"幻灯片播放中：每 {self._slideshow_interval} 秒翻页")
+
+    def _slideshow_next(self):
+        if not self.pages or self.stack.currentWidget() != self.reader_page:
+            self._slideshow_timer.stop()
+            return
+        if self.page_index + 1 < len(self.pages):
+            self.next_page()
+        else:
+            self._slideshow_timer.stop()
+            self.slideshow_button.setText("幻灯片")
+            self.status.setText("幻灯片播放结束")
 
     def _load_library_data(self):
         try:
@@ -698,7 +966,7 @@ class ComicReader(QMainWindow):
                     "prop": "imageinfo", "iiprop": "url",
                     "iiurlwidth": 240, "format": "json",
                 })
-                request = Request(api, headers={"User-Agent": "ComicBox/0.2.9 (desktop comic reader)"})
+                request = Request(api, headers={"User-Agent": "ComicBox/0.2.12 (desktop comic reader)"})
                 with urlopen(request, timeout=12) as response:
                     payload = json.loads(response.read().decode("utf-8"))
                 pages = (payload.get("query") or {}).get("pages") or {}
@@ -710,7 +978,7 @@ class ComicReader(QMainWindow):
                     if not thumb_url or not original_url:
                         continue
                     try:
-                        request = Request(thumb_url, headers={"User-Agent": "ComicBox/0.2.9"})
+                        request = Request(thumb_url, headers={"User-Agent": "ComicBox/0.2.12"})
                         with urlopen(request, timeout=8) as response:
                             image_bytes = response.read()
                         pixmap = QPixmap()
@@ -736,7 +1004,7 @@ class ComicReader(QMainWindow):
             original_url, title = image_records[item]
             try:
                 from urllib.request import Request, urlopen
-                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.9"})
+                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.12"})
                 with urlopen(request, timeout=20) as response:
                     image_bytes = response.read()
                 pixmap = QPixmap()
@@ -814,7 +1082,7 @@ class ComicReader(QMainWindow):
             self.open_cbz(path)
 
     def open_folder_dialog(self):
-        folder = QFileDialog.getExistingDirectory(self, "添加漫画系列文件夹", "")
+        folder = QFileDialog.getExistingDirectory(self, "添加漫画库根目录", "")
         if folder:
             folder = str(Path(folder).resolve())
             roots = self._library_data.setdefault("roots", [])
@@ -826,45 +1094,50 @@ class ComicReader(QMainWindow):
             self._refresh_recent()
             self.status.setText(f"已添加漫画目录：{Path(folder).name}")
 
-    def open_folder(self, folder: str):
-        folder_path = Path(folder)
+    def open_folder(self, folder: str, push_history: bool = True):
+        folder_path = Path(folder).resolve()
         try:
             if not folder_path.is_dir():
                 raise ValueError("所选路径不是文件夹。")
-            cbz_files = [str(p.resolve()) for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() == ".cbz"]
-            child_dirs = [str(p.resolve()) for p in folder_path.iterdir() if p.is_dir()]
+            cbz_paths = self._direct_cbz(folder_path)
+            child_dirs = [p for p in folder_path.iterdir() if p.is_dir() and not p.name.startswith(".")]
+            visible_children = [p for p in child_dirs if self._has_comics_recursive(p)] if self.browse_mode in {"A", "C"} else []
             images = [str(p) for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
-            if not cbz_files and not child_dirs and images:
+            if not cbz_paths and not visible_children and not child_dirs and images:
                 self._open_image_folder(folder_path)
                 return
-            if not cbz_files and not child_dirs:
-                raise ValueError("此系列目录中没有 CBZ 或子系列文件夹。")
+            if not cbz_paths and not visible_children:
+                raise ValueError("此目录中没有可显示的 CBZ 或有效子目录。")
         except Exception as exc:
-            QMessageBox.critical(self, "无法打开系列", str(exc))
+            QMessageBox.critical(self, "无法打开目录", str(exc))
             return
 
-        self.series_root = str(folder_path.resolve())
+        target = str(folder_path)
+        if push_history and self._current_folder and self._current_folder != target:
+            self._navigation_history.append(self._current_folder)
+        self._current_folder = target
+        self.series_root = target
         record = self._series_record()
         mode = record.get("mode")
         if not mode:
-            parsed = [re.match(r"^(.*?)(\d+)([^0-9]*)$", Path(x).stem) for x in cbz_files]
-            numbered = len(cbz_files) >= 2 and all(parsed)
+            parsed = [re.match(r"^(.*?)(\d+)([^0-9]*)$", p.stem) for p in cbz_paths]
+            numbered = len(cbz_paths) >= 2 and all(parsed)
             same_series = numbered and len({(m.group(1).casefold(), m.group(3).casefold()) for m in parsed}) == 1
             nums = [int(m.group(2)) for m in parsed] if numbered else []
             consecutive = numbered and sorted(nums) == list(range(min(nums), min(nums) + len(nums)))
             mode = "continuous" if same_series and consecutive else "independent"
             record["mode"] = mode
         self.series_mode = mode
-        cbz_files.sort(key=lambda x: natural_key(Path(x).name))
+        cbz_files = [str(p) for p in cbz_paths]
         order = record.get("order", [])
         if order:
             rank = {p: i for i, p in enumerate(order)}
             cbz_files.sort(key=lambda x: (0, rank[x]) if x in rank else (1, natural_key(Path(x).name)))
         self.series_items = cbz_files
         self._show_series_page()
-        self._recent = [str(folder_path.resolve())] + [p for p in self._recent if p != str(folder_path.resolve())]
+        self._recent = [target] + [p for p in self._recent if p != target]
         self._save_recent()
-        self.status.setText(f"系列：{folder_path.name}    {len(cbz_files)} 本 CBZ / {len(child_dirs)} 个子系列")
+        self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本 CBZ / {len(visible_children)} 个子目录")
 
     def _open_image_folder(self, folder_path: Path):
         pages = sorted((str(path) for path in folder_path.rglob("*") if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS), key=lambda value: natural_key(str(Path(value).relative_to(folder_path))))
@@ -1173,7 +1446,33 @@ class ComicReader(QMainWindow):
                 QMessageBox.warning(self, "连续阅读", str(exc))
 
     def toggle_fullscreen(self):
-        self.showNormal() if self.isFullScreen() else self.showFullScreen()
+        if self.isFullScreen():
+            self._leave_fullscreen()
+        else:
+            self._enter_fullscreen()
+
+    def _enter_fullscreen(self):
+        if self.stack.currentWidget() != self.reader_page:
+            return
+        self._is_fullscreen = True
+        self.reader_header.hide()
+        self.volume_sidebar.hide()
+        self.statusBar().hide()
+        self.showFullScreen()
+
+    def _leave_fullscreen(self):
+        self.showNormal()
+        self._is_fullscreen = False
+        self.reader_header.show()
+        self.volume_sidebar.setVisible(not self._sidebar_collapsed)
+        self.statusBar().show()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self._leave_fullscreen()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def wheelEvent(self, event):
         if event.angleDelta().y() < 0:

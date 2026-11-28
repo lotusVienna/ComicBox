@@ -1,8 +1,8 @@
 # ComicBox
 
-轻量级 Windows CBZ 阅读器。v0.2.3 固定 48px 缩略图、隐藏底部横向滚动条，并增加手动检查更新按钮。
+轻量级 Windows CBZ 阅读器。v0.2.4 固定 48px 缩略图、隐藏底部横向滚动条，并增加手动检查更新按钮。
 
-## v0.2.3 更新
+## v0.2.4 更新
 
 - 缩略图固定为 48px，移除缩略图大小调节滑块。
 - 隐藏缩略图区域底部的横向滚动条；仍可通过鼠标滚轮横向浏览缩略图。
@@ -49,7 +49,7 @@ ISCC.exe installer\ComicBox.iss
 
 ## GitHub 发布
 
-仓库配置位于 `comicbox/config.py`。发布新版本时创建并推送对应 Tag，例如 `v0.2.3`。GitHub Actions 会构建 Windows EXE、安装程序并创建 Release。
+仓库配置位于 `comicbox/config.py`。发布新版本时创建并推送对应 Tag，例如 `v0.2.4`。GitHub Actions 会构建 Windows EXE、安装程序并创建 Release。
 
 自动更新从公开 GitHub Releases 下载 `ComicBox-Setup.exe`。私有仓库尚未配置 API 身份验证。
 

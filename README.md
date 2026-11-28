@@ -1,37 +1,24 @@
-# ComicBox v0.2.17
+# ComicBox v0.2.19
 
-## 本次修订内容
-- A/B/C 三种浏览模式共用同一份目录索引数据结构；扫描一次时记录每个目录的直接 CBZ、子目录及是否包含漫画的递归标记。
-- 完整目录索引持久化到 `%APPDATA%\\ComicBox\\directory_index.json`，启动时尝试读取，后台扫描完成后以临时文件原子替换更新。
-- A/C 模式进入目录和显示子目录时只读取索引，不再对每个子目录调用 `_has_comics_recursive()`；B 模式也使用相同索引中的直接 CBZ 目录。
-- 扫描根目录列表整理时移除主线程上的 `is_dir()` / `resolve()` 检查，减少访问 NAS 时的同步等待。
-- 保留 v0.2.17 原有的中键抓手、侧栏调整、自适应卡片布局等功能。
-- 在线封面搜索新增 Openverse 与 Google Books，并保留 Wikimedia Commons；多来源结果合并、去重、按标题匹配度排序，并在提示/悬浮信息中显示来源。Openverse 结果会附带可用的作者、许可及详情信息。
+Windows CBZ comic reader and library manager.
 
-## 索引行为
-- 第一次扫描会递归遍历选定根目录，并建立全量索引。
-- A/B/C 只改变入口呈现方式，不改变索引结构。
-- 后续进入已索引目录不再重新递归扫描。
-- 点击刷新或重新启动时仍会在后台执行扫描，以发现新增、删除或移动的文件；本地索引作为持久化数据保存，但当前版本没有实现逐文件元数据差异扫描，因此启动刷新仍可能遍历 NAS。
-- 如果某目录在索引建立后被外部删除，界面可能暂时保留旧条目，直到下一次后台刷新。
+## v0.2.19 changes
 
-## 搜索来源与限制
-- Wikimedia Commons：公共媒体资料库。
-- Openverse：开放许可媒体搜索索引；许可/归属信息仍需用户自行核实。
-- Google Books：图书元数据及可用封面缩略图，结果不一定覆盖所有漫画作品。
-- 搜索结果不是官方封面认证；来源可用性、地区网络、API 限流及作品元数据会影响结果。请在应用前人工确认封面及授权信息。
+- Main-program navigation reuses the existing directory index when returning to the home page; it no longer launches a full NAS scan on every return. Use **Refresh** to force a new scan.
+- Backspace now handles reader navigation. During slideshow, the first Backspace pauses; the next returns to the previous view. In standalone mode it closes the reader.
+- Left/Right page navigation is registered at window scope for both standalone and main-program reading.
+- Numeric keypad `+` increases slideshow interval by one second; numeric keypad `-` decreases it by one second. Interval remains saved in the user library configuration.
+- Fullscreen reading keeps a floating slideshow/interval control at the upper-right.
+- Ctrl+wheel zoom direction is reversed as requested. Scrollbar chrome is hidden while zoomed; middle-button panning remains available.
+- Image rendering performs a second fit after the Qt layout settles, avoiding the early 220x220 minimum-size render.
+- CBZ context-menu author metadata is stored per archive, separately from series author metadata.
+- Cover search adds Jikan manga/anime and Kitsu catalogue candidates to Wikimedia Commons, Openverse and Google Books. Results remain unverified candidates; source availability and rate limits vary.
+- Home navigation uses the persisted directory index rather than rescanning each time. A full scan still occurs on first launch or explicit refresh.
 
-## 测试说明
-- 已执行 Python `py_compile` 编译检查。
-- 已执行 ZIP 完整性检查。
-- 当前环境没有 Windows + PySide6 + 实际 NAS 运行环境，未完成 GUI 实机测试、A/B/C 实机导航测试或多来源在线请求实测。
-- 封面搜索目前仍在 UI 回调中执行网络请求和缩略图下载，慢网络下搜索窗口可能短暂卡顿；这不影响目录索引功能，但仍值得后续改为独立后台搜索线程。
+## Important test status
 
+Source compilation and archive integrity are checked in this package. Windows GUI behavior, external image APIs, network rate limits, NAS-scale performance, and PyInstaller/installer builds still require testing on the target Windows machine. Cover search currently performs network requests synchronously in its dialog and may still pause while a slow source responds; this is a known limitation.
 
-## 独立 CBZ 阅读器快速启动修订
-- Windows 资源管理器双击 CBZ 后，窗口立即显示阅读界面；ZIP 中央目录及图片文件列表改由后台 QRunnable 读取，避免主线程等待大型 CBZ 元数据。
-- 独立阅读模式隐藏“本系列”侧栏和底部状态栏，并将阅读区域扩展到整个窗口；底部页面缩略图条保留。
-- 幻灯片按钮直接显示当前间隔秒数和播放/暂停状态。
-- Space 播放/暂停；数字键盘 `+` 将间隔缩短 1 秒，数字键盘 `-` 延长 1 秒；范围 1–120 秒。
-- 每次调整间隔或在设置中保存间隔后，写入 `%APPDATA%\ComicBox\library.json`；下次启动独立阅读器继续使用最后一次间隔。
-- 本次仅完成源码编译与 ZIP 完整性检查；未在 Windows 实机验证启动耗时、键盘布局差异或 NAS/磁盘压力场景。
+## Build
+
+Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.

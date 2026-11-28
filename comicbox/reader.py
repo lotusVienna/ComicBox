@@ -14,9 +14,9 @@ from PIL import Image, ImageOps
 from .version import VERSION
 from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint,
-    Signal, Slot,
+    QKeyCombination, Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QKeyCombination, QPixmap, QAction, QShortcut
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,

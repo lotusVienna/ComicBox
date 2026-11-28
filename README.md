@@ -1,8 +1,13 @@
-# ComicBox v0.2.190
+# ComicBox v0.2.191
 
 Windows CBZ comic reader and library manager.
 
-## v0.2.190 changes
+## v0.2.191 changes
+
+- Fixes the follow-up startup failure: `QKeyCombination` is imported from `PySide6.QtCore` (its correct module), not `PySide6.QtGui`.
+- Retains the keypad `+` / `-` shortcut registration and the existing direct key-event handling.
+
+## v0.2.190 changes (superseded)
 
 - Fixes startup crash in reader shortcut initialization caused by converting PySide6 `KeyboardModifier.KeypadModifier` directly with `int()`.
 - Registers numeric keypad `+` / `-` using `QKeyCombination` and window-scoped `QShortcut`, preserving the existing slower/faster interval behavior.

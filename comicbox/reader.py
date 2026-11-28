@@ -370,7 +370,7 @@ class CoverSearchWorker(QRunnable):
     @staticmethod
     def _json(url: str, headers: dict | None = None, timeout: int = 7):
         from urllib.request import Request, urlopen
-        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.2.192"})
+        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.2.194"})
         with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
@@ -379,11 +379,23 @@ class CoverSearchWorker(QRunnable):
         from urllib.parse import urlencode
         from concurrent.futures import ThreadPoolExecutor, as_completed
         query = self.query
-        headers = {"User-Agent": "ComicBox/0.2.192 (desktop comic reader)"}
+        headers = {"User-Agent": "ComicBox/0.2.194 (desktop comic reader)"}
         jobs = {}
         variants = [query, f"{query} manga cover"]
+        normalized_query = query.casefold().replace(" ", "")
+        known_aliases = {
+            "无职转生": ["Mushoku Tensei", "無職転生", "Mushoku Tensei Jobless Reincarnation"],
+            "無職転生": ["Mushoku Tensei", "无职转生", "Jobless Reincarnation"],
+            "mushokutensei": ["無職転生", "无职转生", "Jobless Reincarnation"],
+            "joblessreincarnation": ["Mushoku Tensei", "無職転生", "无职转生"],
+        }
+        for key, aliases in known_aliases.items():
+            if key in normalized_query:
+                variants.extend(aliases)
+                break
         if any(ord(ch) > 127 for ch in query):
             variants.append(f"{query} 漫画 封面")
+        variants = list(dict.fromkeys(variants))
 
         def commons(term):
             api = "https://commons.wikimedia.org/w/api.php?" + urlencode({"action":"query","generator":"search","gsrsearch":term,"gsrnamespace":6,"gsrlimit":8,"prop":"imageinfo","iiprop":"url","iiurlwidth":240,"format":"json"})
@@ -407,39 +419,74 @@ class CoverSearchWorker(QRunnable):
             return out
 
         def google():
-            api="https://www.googleapis.com/books/v1/volumes?"+urlencode({"q":query,"maxResults":12,"printType":"books"})
-            payload=self._json(api,headers,7); out=[]
-            for e in payload.get("items",[]):
-                v=e.get("volumeInfo",{}); links=v.get("imageLinks",{}); thumb=links.get("thumbnail") or links.get("smallThumbnail")
-                if thumb:
-                    thumb=thumb.replace("http://","https://"); title=v.get("title","Google Books")
-                    out.append({"title":title,"thumb":thumb,"url":thumb,"source":"Google Books","landing":v.get("infoLink",thumb),"meta":f"{title}\n来源：Google Books\n作者：{', '.join(v.get('authors',[]))}"})
+            out=[]
+            for term in variants[:5]:
+                api="https://www.googleapis.com/books/v1/volumes?"+urlencode({"q":term,"maxResults":8,"printType":"books"})
+                payload=self._json(api,headers,7)
+                for e in payload.get("items",[]):
+                    v=e.get("volumeInfo",{}); links=v.get("imageLinks",{}); thumb=links.get("thumbnail") or links.get("smallThumbnail")
+                    if thumb:
+                        thumb=thumb.replace("http://","https://"); title=v.get("title","Google Books")
+                        out.append({"title":title,"thumb":thumb,"url":thumb,"source":"Google Books","landing":v.get("infoLink",thumb),"meta":f"{title}\n来源：Google Books\n作者：{', '.join(v.get('authors',[]))}"})
+                if out:
+                    break
             return out
 
         def jikan(kind, label):
-            api=f"https://api.jikan.moe/v4/{kind}?"+urlencode({"q":query,"limit":8})
-            payload=self._json(api,headers,7); out=[]
-            for e in payload.get("data",[]):
-                images=e.get("images",{}).get("jpg",{}); thumb=images.get("large_image_url") or images.get("image_url")
-                if thumb:
-                    title=e.get("title") or e.get("title_english") or label
-                    out.append({"title":title,"thumb":thumb,"url":thumb,"source":label,"landing":e.get("url",thumb),"meta":f"{title}\n来源：{label}\n目录封面候选，不保证为官方出版封面。"})
+            out=[]; seen=set()
+            for term in variants[:4]:
+                api=f"https://api.jikan.moe/v4/{kind}?"+urlencode({"q":term,"limit":8})
+                payload=self._json(api,headers,7)
+                for e in payload.get("data",[]):
+                    images=e.get("images",{}).get("jpg",{}); thumb=images.get("large_image_url") or images.get("image_url")
+                    if thumb and thumb not in seen:
+                        seen.add(thumb); title=e.get("title") or e.get("title_english") or label
+                        out.append({"title":title,"thumb":thumb,"url":thumb,"source":label,"landing":e.get("url",thumb),"meta":f"{title}\n来源：{label}\n目录封面候选，不保证为官方出版封面。"})
+                if out:
+                    break
             return out
 
         def kitsu():
-            api="https://kitsu.io/api/edge/manga?"+urlencode({"filter[text]":query,"page[limit]":8})
-            payload=self._json(api,{**headers,"Accept":"application/vnd.api+json"},7); out=[]
-            for e in payload.get("data",[]):
-                a=e.get("attributes",{}); poster=a.get("posterImage",{}); thumb=poster.get("large") or poster.get("medium")
-                if thumb:
-                    title=a.get("canonicalTitle") or "Kitsu manga"
-                    out.append({"title":title,"thumb":thumb,"url":thumb,"source":"Kitsu","landing":f"https://kitsu.io/manga/{e.get('id','')}","meta":f"{title}\n来源：Kitsu\n目录封面候选，不保证为官方出版封面。"})
+            out=[]; seen=set()
+            for term in variants[:5]:
+                api="https://kitsu.io/api/edge/manga?"+urlencode({"filter[text]":term,"page[limit]":8})
+                payload=self._json(api,{**headers,"Accept":"application/vnd.api+json"},7)
+                for e in payload.get("data",[]):
+                    a=e.get("attributes",{}); poster=a.get("posterImage",{}); thumb=poster.get("large") or poster.get("medium")
+                    if thumb and thumb not in seen:
+                        seen.add(thumb); title=a.get("canonicalTitle") or "Kitsu manga"
+                        out.append({"title":title,"thumb":thumb,"url":thumb,"source":"Kitsu","landing":f"https://kitsu.io/manga/{e.get('id','')}","meta":f"{title}\n来源：Kitsu\n目录封面候选，不保证为官方出版封面。"})
+                if out:
+                    break
+            return out
+
+        def anilist():
+            from urllib.request import Request, urlopen
+            gql = "query ($search: String) { Media(search: $search, type: MANGA) { id title { romaji english native } coverImage { large extraLarge } siteUrl } }"
+            out = []
+            for term in variants[:5]:
+                body = json.dumps({"query": gql, "variables": {"search": term}}).encode("utf-8")
+                req = Request("https://graphql.anilist.co", data=body,
+                              headers={**headers, "Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+                with urlopen(req, timeout=8) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                media = (payload.get("data") or {}).get("Media")
+                if media:
+                    title_data = media.get("title") or {}
+                    title = title_data.get("english") or title_data.get("romaji") or title_data.get("native") or "AniList manga"
+                    cover = media.get("coverImage") or {}
+                    image_url = cover.get("extraLarge") or cover.get("large")
+                    if image_url:
+                        out.append({"title": title, "thumb": image_url, "url": image_url,
+                                    "source": "AniList", "landing": media.get("siteUrl", "https://anilist.co"),
+                                    "meta": f"{title}\n来源：AniList\n漫画作品封面候选。"})
+                    break
             return out
 
         for i, term in enumerate(variants):
             jobs[f"Wikimedia {i+1}"]=lambda term=term: commons(term)
             if i < 2: jobs[f"Openverse {i+1}"]=lambda term=term: openverse(term)
-        jobs.update({"Google Books":google,"Jikan Manga":lambda:jikan("manga","Jikan"),"Jikan Anime":lambda:jikan("anime","Jikan Anime"),"Kitsu":kitsu})
+        jobs.update({"Google Books":google,"Jikan Manga":lambda:jikan("manga","Jikan"),"Jikan Anime":lambda:jikan("anime","Jikan Anime"),"Kitsu":kitsu,"AniList":anilist})
         merged={}; errors=[]
         with ThreadPoolExecutor(max_workers=7) as executor:
             futures={executor.submit(fn):name for name,fn in jobs.items()}
@@ -449,7 +496,7 @@ class CoverSearchWorker(QRunnable):
                     for entry in future.result(): merged[entry["url"]]=entry
                 except Exception as exc: errors.append(f"{name}: {exc}")
 
-        terms=[part.casefold() for part in re.findall(r"[\w\u4e00-\u9fff]+",query) if len(part)>1]
+        terms=[part.casefold() for term in variants for part in re.findall(r"[\w\u4e00-\u9fff]+",term) if len(part)>1]
         ranked=[]
         for entry in merged.values():
             title=entry["title"].casefold(); matches=sum(1 for term in terms if term in title)
@@ -594,8 +641,12 @@ class ComicReader(QMainWindow):
         self.recent_cbz_list = QListWidget()
         self.recent_cbz_list.setFrameShape(QFrame.Shape.NoFrame)
         self.recent_cbz_list.setSpacing(3)
+        self.recent_cbz_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.recent_cbz_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
-        self.recent_cbz_list.setStyleSheet("QListWidget{background:transparent;border:0;} QListWidget::item{padding:9px 10px;border-radius:7px;} QListWidget::item:hover{background:#303640;} QListWidget::item:selected{background:#75400f;}")
+        recent_list_style = "QListWidget{background:transparent;border:0;padding:2px;} QListWidget::item{padding:9px 10px;border-radius:7px;} QListWidget::item:hover{background:#303640;} QListWidget::item:selected{background:#75400f;}"
+        self.recent_cbz_list.setStyleSheet(recent_list_style)
         side_layout.addWidget(self.recent_cbz_list, 1)
         # Legacy root-list controls are retained as hidden compatibility objects;
         # the visible sidebar no longer duplicates the library directory browser.
@@ -647,13 +698,56 @@ class ComicReader(QMainWindow):
 
         # Series: one card per CBZ. Cards remain separate even if names repeat.
         self.series_page = QWidget()
-        series_layout = QVBoxLayout(self.series_page)
+        series_root = QHBoxLayout(self.series_page)
+        series_root.setContentsMargins(0, 0, 0, 0)
+        series_root.setSpacing(0)
+        # A series page gets the same navigation/recent-added sidebar as Home.
+        self.series_sidebar = QWidget()
+        self.series_sidebar.setFixedWidth(205)
+        self.series_sidebar.setStyleSheet("background:#191d24;border-right:1px solid #303743;")
+        series_nav_layout = QVBoxLayout(self.series_sidebar)
+        series_nav_layout.setContentsMargins(16, 20, 16, 16)
+        series_nav_layout.setSpacing(10)
+        series_brand = QLabel("🟧  ComicBox")
+        series_brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
+        series_nav_layout.addWidget(series_brand)
+        series_home_nav = QPushButton("⌂  首页")
+        series_home_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:11px 14px;")
+        series_home_nav.clicked.connect(self._show_home)
+        series_nav_layout.addWidget(series_home_nav)
+        series_recent_nav = QPushButton("◷  最近阅读")
+        series_recent_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        series_recent_nav.clicked.connect(lambda: QMessageBox.information(self, "最近阅读", "最近阅读记录可从设置和阅读历史中查看。"))
+        series_nav_layout.addWidget(series_recent_nav)
+        series_fav_nav = QPushButton("☆  收藏")
+        series_fav_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        series_fav_nav.clicked.connect(lambda: QMessageBox.information(self, "收藏", "收藏功能将在后续版本完善。"))
+        series_nav_layout.addWidget(series_fav_nav)
+        series_nav_layout.addSpacing(8)
+        series_recent_title = QLabel("最近添加")
+        series_recent_title.setStyleSheet("color:#aab2bf;font-weight:600;padding:6px 8px 2px 8px;")
+        series_nav_layout.addWidget(series_recent_title)
+        self.series_recent_cbz_list = QListWidget()
+        self.series_recent_cbz_list.setFrameShape(QFrame.Shape.NoFrame)
+        self.series_recent_cbz_list.setSpacing(3)
+        self.series_recent_cbz_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.series_recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.series_recent_cbz_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.series_recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
+        self.series_recent_cbz_list.setStyleSheet(recent_list_style)
+        series_nav_layout.addWidget(self.series_recent_cbz_list, 1)
+        series_root.addWidget(self.series_sidebar)
+        series_main = QWidget()
+        series_layout = QVBoxLayout(series_main)
         series_layout.setContentsMargins(24, 18, 24, 22)
         series_layout.setSpacing(16)
         series_header = QHBoxLayout()
         self.back_home_button = QPushButton("← 返回")
         self.back_home_button.clicked.connect(self._go_back)
         series_header.addWidget(self.back_home_button)
+        self.series_sidebar_hide_button = QPushButton("隐藏列表")
+        self.series_sidebar_hide_button.clicked.connect(self._toggle_series_sidebar)
+        series_header.addWidget(self.series_sidebar_hide_button)
         self.series_title_label = QLabel("系列")
         self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
         series_header.addWidget(self.series_title_label, 1)
@@ -677,23 +771,15 @@ class ComicReader(QMainWindow):
         self.volume_grid.setSpacing(20)
         self.volume_scroll.setWidget(self.volume_content)
         self.series_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self.series_sidebar = QWidget()
-        series_side_layout = QVBoxLayout(self.series_sidebar)
-        series_side_layout.setContentsMargins(0, 0, 8, 0)
-        series_side_header = QHBoxLayout()
-        series_side_header.addWidget(QLabel("本系列漫画"), 1)
-        self.series_sidebar_hide_button = QPushButton("隐藏列表")
-        self.series_sidebar_hide_button.clicked.connect(self._toggle_series_sidebar)
-        series_side_header.addWidget(self.series_sidebar_hide_button)
-        series_side_layout.addLayout(series_side_header)
         self.series_cbz_list = QListWidget()
         self.series_cbz_list.itemDoubleClicked.connect(lambda item: self._start_reading(item.data(Qt.ItemDataRole.UserRole)))
-        series_side_layout.addWidget(self.series_cbz_list, 1)
-        self.series_splitter.addWidget(self.series_sidebar)
+        # Keep the actual series-volume list available in the series content area,
+        # while the navigation sidebar mirrors Home's recent-added list.
         self.series_splitter.addWidget(self.volume_scroll)
-        self.series_splitter.setStretchFactor(1, 1)
-        self.series_splitter.setSizes([210, 1000])
+        self.series_splitter.setStretchFactor(0, 1)
+        self.series_splitter.setSizes([1200])
         series_layout.addWidget(self.series_splitter, 1)
+        series_root.addWidget(series_main, 1)
         self._series_sidebar_collapsed = False
         self.stack.addWidget(self.series_page)
 
@@ -805,6 +891,13 @@ class ComicReader(QMainWindow):
             QPushButton:hover, QToolButton:hover { background:#3d4653; }
             QListWidget { background:#171a1f; border:1px solid #343b45; border-radius:7px; padding:4px; }
             QScrollArea { background:transparent; }
+            QScrollBar:vertical { background:#191d24; width:9px; margin:2px 1px 2px 1px; border:0; border-radius:4px; }
+            QScrollBar::handle:vertical { background:#46505e; min-height:28px; border-radius:4px; }
+            QScrollBar::handle:vertical:hover { background:#647184; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0px; border:0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
+            QScrollBar:horizontal { height:0px; background:transparent; border:0; }
+            QScrollBar::handle:horizontal { height:0px; }
             QMenu { background:#282d35; color:#f1f3f6; border:1px solid #444c58; }
             QMenu::item { padding:7px 24px; }
             QMenu::item:selected { background:#3d4653; }
@@ -1293,11 +1386,16 @@ class ComicReader(QMainWindow):
             except OSError:
                 pass
         self.recent_cbz_list.clear()
+        if hasattr(self, "series_recent_cbz_list"):
+            self.series_recent_cbz_list.clear()
         for path in result.get("recent_cbz", []):
-            item = QListWidgetItem(Path(path).name)
-            item.setToolTip(path)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            self.recent_cbz_list.addItem(item)
+            for target_list in (self.recent_cbz_list, getattr(self, "series_recent_cbz_list", None)):
+                if target_list is None:
+                    continue
+                item = QListWidgetItem(Path(path).name)
+                item.setToolTip(path)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                target_list.addItem(item)
         scanned_roots = self._library_data.setdefault("scanned_roots", [])
         for root in result.get("roots", []):
             if root not in scanned_roots:
@@ -1712,7 +1810,7 @@ class ComicReader(QMainWindow):
             original_url, title = image_records[item]
             try:
                 from urllib.request import Request, urlopen
-                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.192"})
+                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.194"})
                 with urlopen(request, timeout=10) as response:
                     image_bytes = response.read()
                 pixmap = QPixmap()

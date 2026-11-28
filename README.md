@@ -1,8 +1,8 @@
-# ComicBox v0.2.193
+# ComicBox v0.2.194
 
 Windows CBZ comic reader and library manager.
 
-## v0.2.193 changes (based on the published v0.2.192 source)
+## v0.2.194 changes (based on the published v0.2.192 source)
 
 ### Persistent and incremental library index
 - Load the local directory index first and display the last successful library immediately.

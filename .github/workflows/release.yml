@@ -25,8 +25,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
-      - name: Build application
+      - name: Build Library application
         run: pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL run.py
+      - name: Build standalone Reader application
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name ComicBoxReader --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL reader_run.py
       - name: Build installer
         shell: pwsh
         run: |
@@ -41,3 +43,4 @@ jobs:
           files: |
             dist/ComicBox-Setup.exe
             dist/ComicBox.exe
+            dist/ComicBoxReader.exe

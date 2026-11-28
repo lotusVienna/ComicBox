@@ -7,9 +7,21 @@ if not exist .venv (
 call .venv\Scripts\activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller
+if exist build rmdir /s /q build
+if exist dist rmdir /s /q dist
 pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL run.py
+if errorlevel 1 goto failed
+pyinstaller --noconfirm --clean --onefile --windowed --name ComicBoxReader --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL reader_run.py
+if errorlevel 1 goto failed
 echo.
-echo Build complete: dist\ComicBox.exe
+echo Build complete:
+echo   dist\ComicBox.exe
+echo   dist\ComicBoxReader.exe
 echo To create the installer, install Inno Setup 6 and run:
 echo   ISCC installer\ComicBox.iss
 pause
+exit /b 0
+:failed
+echo Build failed.
+pause
+exit /b 1

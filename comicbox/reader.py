@@ -5,6 +5,8 @@ import io
 import json
 import os
 import re
+import subprocess
+import sys
 import webbrowser
 import zipfile
 from collections import OrderedDict
@@ -370,7 +372,7 @@ class CoverSearchWorker(QRunnable):
     @staticmethod
     def _json(url: str, headers: dict | None = None, timeout: int = 7):
         from urllib.request import Request, urlopen
-        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.2.194"})
+        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.3.1"})
         with urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
 
@@ -379,7 +381,7 @@ class CoverSearchWorker(QRunnable):
         from urllib.parse import urlencode
         from concurrent.futures import ThreadPoolExecutor, as_completed
         query = self.query
-        headers = {"User-Agent": "ComicBox/0.2.194 (desktop comic reader)"}
+        headers = {"User-Agent": "ComicBox/0.3.1 (desktop comic reader)"}
         jobs = {}
         variants = [query, f"{query} manga cover"]
         normalized_query = query.casefold().replace(" ", "")
@@ -1465,8 +1467,35 @@ class ComicReader(QMainWindow):
         self.volume_grid.setRowStretch((slot + columns - 1) // columns, 1)
         self.stack.setCurrentWidget(self.series_page)
 
+    def _launch_reader_process(self, path: str) -> bool:
+        """Launch the isolated ComicBox Reader process for a CBZ file."""
+        target = str(Path(path).resolve())
+        if not Path(target).is_file() or Path(target).suffix.lower() != ".cbz":
+            QMessageBox.warning(self, "无法打开漫画", "找不到 CBZ 文件。")
+            return False
+        try:
+            if getattr(sys, "frozen", False):
+                reader_exe = Path(sys.executable).with_name("ComicBoxReader.exe")
+                if not reader_exe.is_file():
+                    raise FileNotFoundError(f"找不到独立阅读器：{reader_exe}")
+                subprocess.Popen([str(reader_exe), target], cwd=str(reader_exe.parent), close_fds=True)
+            else:
+                project_root = Path(__file__).resolve().parent.parent
+                reader_entry = project_root / "reader_run.py"
+                subprocess.Popen([sys.executable, str(reader_entry), target], cwd=str(project_root), close_fds=True)
+            self._recent = [target] + [item for item in self._recent if item != target]
+            self._save_recent()
+            self.status.setText(f"已在独立阅读器中打开：{Path(target).name}")
+            return True
+        except Exception as exc:
+            QMessageBox.critical(self, "启动独立阅读器失败", f"无法启动 ComicBox Reader。\n{exc}")
+            return False
+
     def _start_reading(self, path: str):
-        self.open_cbz(path)
+        if self._standalone_mode:
+            self.open_cbz(path)
+        else:
+            self._launch_reader_process(path)
 
     def _reader_volume_clicked(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
@@ -1810,7 +1839,7 @@ class ComicReader(QMainWindow):
             original_url, title = image_records[item]
             try:
                 from urllib.request import Request, urlopen
-                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.194"})
+                request = Request(original_url, headers={"User-Agent": "ComicBox/0.3.1"})
                 with urlopen(request, timeout=10) as response:
                     image_bytes = response.read()
                 pixmap = QPixmap()
@@ -1993,8 +2022,12 @@ class ComicReader(QMainWindow):
         self._open_cbz_with_pages(path, list(pages))
 
     def open_cbz(self, path: str):
-        # Always read the ZIP central directory off the GUI thread. This keeps both
-        # Explorer double-click launch and in-app volume switching responsive.
+        # Library mode delegates all reading to a separate process. The Reader
+        # process uses the same per-user settings/progress store.
+        if not self._standalone_mode:
+            self._launch_reader_process(path)
+            return
+        # The isolated Reader reads the ZIP central directory on a worker thread.
         self._open_cbz_async(path)
 
     def _open_cbz_with_pages(self, path: str, pages: list[str]):

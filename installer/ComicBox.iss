@@ -1,7 +1,7 @@
 #define MyAppName "ComicBox"
 #define MyAppVersion GetEnv("APP_VERSION")
 #if MyAppVersion == ""
-  #define MyAppVersion "0.2.194"
+  #define MyAppVersion "0.3.1"
 #endif
 #define MyAppPublisher "ComicBox"
 #define MyAppExeName "ComicBox.exe"
@@ -27,6 +27,7 @@ SetupIconFile=..\assets\comicbox.ico
 
 [Files]
 Source: "..\dist\ComicBox.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\ComicBoxReader.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\comicbox.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 
 [Icons]
@@ -42,7 +43,7 @@ Name: "cbzassoc"; Description: "将 CBZ 文件关联到 ComicBox（双击直接�
 Root: HKCR; Subkey: ".cbz\OpenWithProgids"; ValueType: string; ValueName: "ComicBox.CBZ"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCR; Subkey: "ComicBox.CBZ"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBZ 漫画"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "ComicBox.CBZ\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ComicBox.exe,0"
-Root: HKCR; Subkey: "ComicBox.CBZ\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBox.exe"" ""%1"""
+Root: HKCR; Subkey: "ComicBox.CBZ\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader.exe"" ""%1"""
 Root: HKCR; Subkey: ".cbz"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBZ"; Tasks: cbzassoc; Flags: uninsdeletevalue
 
 [Run]

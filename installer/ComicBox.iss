@@ -1,7 +1,7 @@
 #define MyAppName "ComicBox"
 #define MyAppVersion GetEnv("APP_VERSION")
 #if MyAppVersion == ""
-  #define MyAppVersion "0.2.19"
+  #define MyAppVersion "0.2.190"
 #endif
 #define MyAppPublisher "ComicBox"
 #define MyAppExeName "ComicBox.exe"

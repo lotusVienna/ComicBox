@@ -1,8 +1,14 @@
-# ComicBox v0.2.19
+# ComicBox v0.2.190
 
 Windows CBZ comic reader and library manager.
 
-## v0.2.19 changes
+## v0.2.190 changes
+
+- Fixes startup crash in reader shortcut initialization caused by converting PySide6 `KeyboardModifier.KeypadModifier` directly with `int()`.
+- Registers numeric keypad `+` / `-` using `QKeyCombination` and window-scoped `QShortcut`, preserving the existing slower/faster interval behavior.
+- Keeps the existing direct key-event handling as a fallback for keypad events delivered to the main window.
+
+## v0.2.19 inherited features
 
 - Main-program navigation reuses the existing directory index when returning to the home page; it no longer launches a full NAS scan on every return. Use **Refresh** to force a new scan.
 - Backspace now handles reader navigation. During slideshow, the first Backspace pauses; the next returns to the previous view. In standalone mode it closes the reader.

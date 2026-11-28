@@ -16,7 +16,7 @@ from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint,
     Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QKeyCombination, QPixmap, QAction, QShortcut
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
@@ -1205,14 +1205,12 @@ class ComicReader(QMainWindow):
             action.triggered.connect(lambda checked=False, name=key: self._handle_shortcut(name))
             self.addAction(action)
             self._shortcut_actions[key] = action
-        # Qt key sequences for Num+ / Num- are inconsistent on Windows.
-        # Use explicit keypad-modified actions so child widgets cannot swallow them.
+        # Use QKeyCombination instead of casting KeyboardModifier to int.
+        # WindowShortcut keeps keypad controls available from child widgets.
         for key, delta in ((Qt.Key.Key_Plus, +1), (Qt.Key.Key_Minus, -1)):
-            action = QAction(self)
-            action.setShortcut(QKeySequence(key | int(Qt.KeyboardModifier.KeypadModifier)))
-            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
-            action.triggered.connect(lambda checked=False, value=delta: self._adjust_slideshow_speed(value))
-            self.addAction(action)
+            shortcut = QShortcut(QKeySequence(QKeyCombination(Qt.KeyboardModifier.KeypadModifier, key)), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(lambda value=delta: self._adjust_slideshow_speed(value))
         for key, callback in ((Qt.Key.Key_Left, self.previous_page), (Qt.Key.Key_Right, self.next_page)):
             action = QAction(self)
             action.setShortcut(QKeySequence(key))

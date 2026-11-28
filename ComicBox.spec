@@ -1,9 +1,9 @@
-# PyInstaller spec
+# PyInstaller spec for the ComicBox Windows application.
 a = Analysis(
     ['run.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('assets/comicbox.png', 'assets')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -18,6 +18,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
+    icon='assets/comicbox.ico',
 )

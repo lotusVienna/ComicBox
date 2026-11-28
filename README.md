@@ -1,24 +1,20 @@
 # ComicBox
 
-一个轻量级 Windows CBZ 阅读器。第一阶段只专注于：能运行、快速打开 CBZ、流畅翻页。
+轻量级 Windows CBZ 阅读器。v0.2.2 重点修复大体量漫画缩略图加载、方向键翻页、WebP/GIF 动图播放和 Windows 图标。
 
-## 品牌图标
+## v0.2.2 更新
 
-采用用户选定的第 5 款橙色 CB 字母图标。`assets/comicbox.ico` 用于 Windows EXE 图标，`assets/comicbox.png` 用于应用窗口和任务栏图标。
+- 支持 500–1000 张图片的 CBZ：打开时只扫描 ZIP 目录，不解码整本漫画。
+- 缩略图采用后台线程生成，按横向列表可视区域懒加载，并保存到本地磁盘缓存。
+- 缩略图尺寸滑块可调节 48–160px；列表保留全部页面，可滚动到最后一张。
+- 左右方向键、PageUp/PageDown、空格和 Backspace 固定用于翻页，不再被缩略图横向滚动条抢走。
+- WebP 和 GIF 动图自动播放；离开当前页面后停止动画。缩略图只显示第一帧。
+- 静态页面在后台解码，当前页附近预加载，避免一次性解码大量图片。
+- EXE、安装程序和桌面快捷方式明确使用 ComicBox 的橙色 CB 图标。
 
-## 当前功能
+## 支持格式
 
-- 只支持 `.cbz`
-- 选择并打开 CBZ 文件；最近打开路径会保存在本机
-- 直接从 ZIP 容器读取图片，不解压整个漫画
-- 自然排序图片文件名（例如 1、2、10）
-- 左右方向键、PageUp/PageDown、空格翻页
-- 鼠标滚轮翻页
-- 图片适应窗口、F11 全屏
-- 底部页面缩略图条：显示当前页附近页面，点击缩略图跳转
-- 缩略图大小滑块：可调节缩略图尺寸（64–180 px）
-- 仅缓存当前页附近的少量页面
-- GitHub Releases 自动检查更新；确认后下载并运行安装程序
+CBZ 容器中的 JPG、JPEG、PNG、WebP、GIF、BMP 图片。动画 WebP/GIF 由 Pillow 解码播放；需要使用本项目的 Windows 打包流程，确保 Pillow 的 WebP 组件一并打包。
 
 ## 本地运行（Windows）
 
@@ -38,51 +34,20 @@ python run.py
 如需制作安装程序，安装 Inno Setup 6，然后在项目根目录执行：
 
 ```powershell
-$env:APP_VERSION = "0.1.0"
+$env:APP_VERSION = "0.2.2"
 ISCC.exe installer\ComicBox.iss
 ```
 
 安装包输出为 `dist\ComicBox-Setup.exe`。
 
-## 配置 GitHub 自动更新（上传前必须做）
+## GitHub 发布
 
-1. 在 GitHub 创建仓库，建议命名为 `ComicBox`。
-2. 编辑 `comicbox/config.py`：
-   - `GITHUB_OWNER` 改成你的 GitHub 用户名或组织名。
-   - `GITHUB_REPO` 改成仓库名。
-3. 提交代码并推送。
-4. 发布版本时创建并推送版本标签，例如：
+仓库配置位于 `comicbox/config.py`。发布新版本时创建并推送对应 Tag，例如 `v0.2.2`。GitHub Actions 会构建 Windows EXE、安装程序并创建 Release。
 
-```powershell
-git tag v0.1.0
-git push origin v0.1.0
-```
+自动更新从公开 GitHub Releases 下载 `ComicBox-Setup.exe`。私有仓库尚未配置 API 身份验证。
 
-5. GitHub Actions 会自动构建 Windows EXE 和 `ComicBox-Setup.exe`，并创建 GitHub Release。
-6. 后续发布 `v0.1.1`、`v0.1.2` 等新标签。已安装的旧版本启动后会检查最新 Release；用户确认后下载 `ComicBox-Setup.exe` 并静默安装。
+## 性能说明
 
-**注意：** 自动更新仅从配置的 GitHub 仓库 Releases 下载名为 `ComicBox-Setup.exe` 的安装包。请保持仓库公开，或后续再增加 GitHub 私有仓库认证。首次发布必须先有一个 Release，软件才能检测到更新。
+缩略图按需加载，不会在打开 CBZ 时同步解码全部图片。缓存目录位于 `%LOCALAPPDATA%\ComicBox\thumbnail_cache`。缓存键包含 CBZ 路径、文件大小、修改时间、成员路径和缩略图基准尺寸；漫画文件变化后会生成新的缓存项。
 
-## 项目结构
-
-```text
-ComicBox/
-├── comicbox/
-│   ├── main.py
-│   ├── reader.py
-│   ├── updater.py
-│   ├── config.py
-│   └── version.py
-├── installer/ComicBox.iss
-├── .github/workflows/release.yml
-├── build_windows.bat
-├── requirements.txt
-└── run.py
-```
-
-## 当前限制
-
-- 只支持 CBZ，不支持 CBR/RAR/PDF。
-- 当前按单页阅读，不包含双页跨页模式。
-- 自动更新依赖 GitHub Releases 和 Windows 安装程序。
-- 发布正式版本前，建议先在一台 Windows 测试机上验证安装、覆盖升级和卸载流程。
+大量图片和高分辨率动图仍需在目标 Windows 设备上用实际 CBZ 验收。当前开发环境未执行 Windows PyInstaller/Inno Setup 实机打包。

@@ -124,13 +124,14 @@ class LibraryScanSignals(QObject):
 
 class LibraryScanWorker(QRunnable):
     """Scan library roots and extract first covers without blocking the GUI."""
-    def __init__(self, generation: int, roots: list[str], browse_mode: str, series_data: dict, cache_root: str):
+    def __init__(self, generation: int, roots: list[str], browse_mode: str, series_data: dict, cache_root: str, previous_index: dict | None = None):
         super().__init__()
         self.generation = generation
         self.roots = roots
         self.browse_mode = browse_mode
         self.series_data = series_data if isinstance(series_data, dict) else {}
         self.cache_root = Path(cache_root)
+        self.previous_index = previous_index if isinstance(previous_index, dict) else {}
         self.signals = LibraryScanSignals()
 
     @staticmethod
@@ -177,64 +178,122 @@ class LibraryScanWorker(QRunnable):
     @Slot()
     def run(self):
         try:
-            result_roots = []
-            entries = {}
-            total_cbz = 0
-            recent_files = []
+            directory_index: dict[str, dict] = {}
             scanned_dirs = 0
-            directory_index = {}
+            reused_dirs = 0
+            recent_files = []
+            roots_ok = []
+
+            def visit(folder: Path):
+                nonlocal scanned_dirs, reused_dirs
+                folder_key = str(folder.resolve())
+                try:
+                    st = folder.stat()
+                    if not folder.is_dir():
+                        raise OSError(f"不是可访问的目录：{folder}")
+                except OSError as exc:
+                    raise OSError(f"目录不可访问（可能 NAS 离线）：{folder}；{exc}") from exc
+
+                old = self.previous_index.get(folder_key, {})
+                # Directory mtime changes when immediate files/subdirectories are added or removed.
+                # Reuse the cached subtree only when the directory timestamp and index schema match.
+                cached_files_ok = (isinstance(old, dict) and isinstance(old.get("own_files"), list)
+                                   and all(Path(value).is_file() for value in old.get("own_files", [])))
+                reusable = (isinstance(old, dict) and cached_files_ok
+                            and old.get("directory_mtime_ns") == st.st_mtime_ns
+                            and isinstance(old.get("children"), list)
+                            and old.get("index_version") == 2)
+                if reusable:
+                    # Reuse this folder's file listing, but still stat each child folder.
+                    # This catches changes several levels below an unchanged parent.
+                    children = list(old.get("children", []))
+                    own_files = list(old.get("own_files", []))
+                    reused_dirs += 1
+                else:
+                    try:
+                        with os.scandir(folder) as iterator:
+                            children = []
+                            own_files = []
+                            for entry in iterator:
+                                if entry.name.startswith('.'):
+                                    continue
+                                try:
+                                    if entry.is_dir(follow_symlinks=False):
+                                        children.append(str(Path(entry.path).resolve()))
+                                    elif entry.is_file(follow_symlinks=False) and entry.name.lower().endswith('.cbz'):
+                                        own_files.append(str(Path(entry.path).resolve()))
+                                except OSError as exc:
+                                    raise OSError(f"无法检查项目：{entry.path}；{exc}") from exc
+                    except OSError as exc:
+                        raise OSError(f"无法读取目录：{folder}；{exc}") from exc
+                    children.sort(key=natural_key)
+                    own_files.sort(key=lambda value: natural_key(Path(value).name))
+
+                record = {"index_version": 2, "folder": folder_key,
+                          "directory_mtime_ns": st.st_mtime_ns,
+                          "own_files": own_files, "children": children,
+                          "has_comics": bool(own_files), "child_count": 0}
+                directory_index[folder_key] = record
+                scanned_dirs += 1
+                for cbz in own_files:
+                    try:
+                        recent_files.append((os.path.getmtime(cbz), cbz))
+                    except OSError:
+                        raise OSError(f"扫描期间文件消失：{cbz}")
+                self.signals.progress.emit(self.generation, scanned_dirs, len(recent_files), folder_key)
+                for child in children:
+                    visit(Path(child))
+                valid_children = [child for child in children
+                                  if directory_index.get(child, {}).get("has_comics", False)]
+                record["child_count"] = len(valid_children)
+                record["has_comics"] = bool(own_files) or bool(valid_children)
+
             for root in self.roots:
                 root_path = Path(root)
-                if not root_path.is_dir():
+                if not root_path.exists() or not root_path.is_dir():
+                    raise OSError(f"漫画库目录不可访问，保留旧索引：{root}")
+                visit(root_path)
+                roots_ok.append(str(root_path.resolve()))
+
+            entries = {}
+            total_cbz = 0
+            for root_key in roots_ok:
+                if self.browse_mode == 'B':
+                    for key, item in directory_index.items():
+                        if (key == root_key or key.startswith(root_key + os.sep)) and item.get('own_files'):
+                            entries[key] = {'folder': key, 'own_files': item['own_files'], 'child_count': 0}
+                else:
+                    root_item = directory_index.get(root_key, {})
+                    if root_item.get('has_comics'):
+                        entries[root_key] = {'folder': root_key, 'own_files': root_item.get('own_files', []),
+                                             'child_count': root_item.get('child_count', 0)}
+            total_cbz = sum(len(item.get('own_files', [])) for key, item in directory_index.items()
+                            if any(key == root or key.startswith(root + os.sep) for root in roots_ok))
+            for key, item in directory_index.items():
+                if not any(key == root or key.startswith(root + os.sep) for root in roots_ok):
                     continue
-                cbz_by_dir: dict[str, list[str]] = {}
-                dirs_by_parent: dict[str, list[str]] = {}
-                for current, dirs, files in os.walk(root_path):
-                    scanned_dirs += 1
-                    dirs[:] = sorted([d for d in dirs if not d.startswith('.')], key=natural_key)
-                    current_path = str(Path(current).resolve())
-                    dirs_by_parent[current_path] = [str((Path(current) / d).resolve()) for d in dirs]
-                    cbzs = sorted([str((Path(current) / name).resolve()) for name in files if name.lower().endswith('.cbz')], key=lambda v: natural_key(Path(v).name))
-                    directory_index[current_path] = {"folder": current_path, "own_files": cbzs, "children": dirs_by_parent[current_path], "has_comics": False}
-                    if cbzs:
-                        cbz_by_dir[current_path] = cbzs
-                        for cbz in cbzs:
-                            try:
-                                recent_files.append((os.path.getmtime(cbz), cbz))
-                            except OSError:
-                                pass
-                    if scanned_dirs == 1 or scanned_dirs % 25 == 0:
-                        self.signals.progress.emit(self.generation, scanned_dirs, len(recent_files), current_path)
-                total_cbz += sum(len(v) for v in cbz_by_dir.values())
-                # Build descendant flags in one reverse pass; directory navigation never rescans the NAS.
-                for key in sorted(directory_index, key=lambda value: value.count(os.sep), reverse=True):
-                    item = directory_index[key]
-                    valid_children = [child for child in item["children"]
-                                      if directory_index.get(child, {}).get("has_comics", False)]
-                    item["child_count"] = len(valid_children)
-                    item["has_comics"] = bool(item["own_files"]) or bool(valid_children)
-                if self.browse_mode == 'B':
-                    for folder, cbzs in cbz_by_dir.items():
-                        entries[folder] = {'folder': folder, 'own_files': cbzs, 'child_count': 0}
-                elif cbz_by_dir:
-                    # Root is the single entry in A/C mode. Count immediate child folders
-                    # that contain comics anywhere below them, using the one-pass index.
-                    root_key = str(root_path.resolve())
-                    child_count = directory_index.get(root_key, {}).get("child_count", 0)
-                    entries[root_key] = {'folder': root_key, 'own_files': cbz_by_dir.get(root_key, []), 'child_count': child_count}
-                    result_roots.append(root_key)
-                if self.browse_mode == 'B':
-                    result_roots.append(str(root_path.resolve()))
-            # Paint the library cards first; fetch each cover afterwards in the worker.
-            recent_files.sort(key=lambda item: item[0], reverse=True)
-            self.signals.scanned.emit(self.generation, {'roots': result_roots, 'entries': entries, 'total_cbz': total_cbz, 'recent_cbz': [path for _, path in recent_files[:30]], 'scanned_dirs': scanned_dirs, 'directory_index': directory_index})
+                for cbz in item.get('own_files', []):
+                    try:
+                        recent_files.append((os.path.getmtime(cbz), cbz))
+                    except OSError:
+                        raise OSError(f"扫描期间文件消失：{cbz}")
+            # De-duplicate recent records after reusing cached subtrees.
+            recent_by_path = {}
+            for mtime, path in recent_files:
+                recent_by_path[path] = mtime
+            recent_sorted = sorted(((mtime, path) for path, mtime in recent_by_path.items()), reverse=True)
+            self.signals.scanned.emit(self.generation, {
+                'roots': roots_ok, 'entries': entries, 'total_cbz': total_cbz,
+                'recent_cbz': [path for _, path in recent_sorted[:30]],
+                'scanned_dirs': scanned_dirs, 'reused_dirs': reused_dirs,
+                'directory_index': directory_index})
             for folder, item in entries.items():
                 raw = self._cover(folder, item['own_files'])
                 if raw:
                     self.signals.cover_ready.emit(self.generation, folder, raw)
             self.signals.finished.emit(self.generation)
         except Exception as exc:
-            self.signals.scanned.emit(self.generation, {'error': str(exc), 'roots': [], 'entries': {}, 'total_cbz': 0})
+            self.signals.scanned.emit(self.generation, {'error': str(exc), 'preserve_index': True})
             self.signals.finished.emit(self.generation)
 
 
@@ -295,6 +354,123 @@ class ThumbnailScrollArea(QScrollArea):
         super().wheelEvent(event)
 
 
+
+class CoverSearchSignals(QObject):
+    finished = Signal(int, object, str)
+
+
+class CoverSearchWorker(QRunnable):
+    """Fetch cover candidates and thumbnail bytes away from the GUI thread."""
+    def __init__(self, generation: int, query: str):
+        super().__init__()
+        self.generation = generation
+        self.query = query
+        self.signals = CoverSearchSignals()
+
+    @staticmethod
+    def _json(url: str, headers: dict | None = None, timeout: int = 7):
+        from urllib.request import Request, urlopen
+        request = Request(url, headers=headers or {"User-Agent": "ComicBox/0.2.192"})
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    @Slot()
+    def run(self):
+        from urllib.parse import urlencode
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        query = self.query
+        headers = {"User-Agent": "ComicBox/0.2.192 (desktop comic reader)"}
+        jobs = {}
+        variants = [query, f"{query} manga cover"]
+        if any(ord(ch) > 127 for ch in query):
+            variants.append(f"{query} 漫画 封面")
+
+        def commons(term):
+            api = "https://commons.wikimedia.org/w/api.php?" + urlencode({"action":"query","generator":"search","gsrsearch":term,"gsrnamespace":6,"gsrlimit":8,"prop":"imageinfo","iiprop":"url","iiurlwidth":240,"format":"json"})
+            payload = self._json(api, headers, 7)
+            out=[]
+            for entry in ((payload.get("query") or {}).get("pages") or {}).values():
+                info=(entry.get("imageinfo") or [{}])[0]
+                if info.get("url"):
+                    out.append({"title":entry.get("title","Wikimedia image"),"thumb":info.get("thumburl") or info["url"],"url":info["url"],"source":"Wikimedia Commons","landing":info.get("descriptionurl",info["url"])})
+            return out
+
+        def openverse(term):
+            api="https://api.openverse.org/v1/images/?"+urlencode({"q":term,"page_size":8,"mature":"false"})
+            payload=self._json(api,headers,7); out=[]
+            for e in payload.get("results",[]):
+                url=e.get("url")
+                if url:
+                    title=e.get("title") or "Openverse image"
+                    meta=f"{title}\n来源：Openverse / {e.get('provider','')}\n作者：{e.get('creator','未知')}\n许可：{e.get('license','未知')}\n详情：{e.get('foreign_landing_url','')}"
+                    out.append({"title":title,"thumb":e.get("thumbnail") or url,"url":url,"source":"Openverse","landing":e.get("foreign_landing_url") or url,"meta":meta})
+            return out
+
+        def google():
+            api="https://www.googleapis.com/books/v1/volumes?"+urlencode({"q":query,"maxResults":12,"printType":"books"})
+            payload=self._json(api,headers,7); out=[]
+            for e in payload.get("items",[]):
+                v=e.get("volumeInfo",{}); links=v.get("imageLinks",{}); thumb=links.get("thumbnail") or links.get("smallThumbnail")
+                if thumb:
+                    thumb=thumb.replace("http://","https://"); title=v.get("title","Google Books")
+                    out.append({"title":title,"thumb":thumb,"url":thumb,"source":"Google Books","landing":v.get("infoLink",thumb),"meta":f"{title}\n来源：Google Books\n作者：{', '.join(v.get('authors',[]))}"})
+            return out
+
+        def jikan(kind, label):
+            api=f"https://api.jikan.moe/v4/{kind}?"+urlencode({"q":query,"limit":8})
+            payload=self._json(api,headers,7); out=[]
+            for e in payload.get("data",[]):
+                images=e.get("images",{}).get("jpg",{}); thumb=images.get("large_image_url") or images.get("image_url")
+                if thumb:
+                    title=e.get("title") or e.get("title_english") or label
+                    out.append({"title":title,"thumb":thumb,"url":thumb,"source":label,"landing":e.get("url",thumb),"meta":f"{title}\n来源：{label}\n目录封面候选，不保证为官方出版封面。"})
+            return out
+
+        def kitsu():
+            api="https://kitsu.io/api/edge/manga?"+urlencode({"filter[text]":query,"page[limit]":8})
+            payload=self._json(api,{**headers,"Accept":"application/vnd.api+json"},7); out=[]
+            for e in payload.get("data",[]):
+                a=e.get("attributes",{}); poster=a.get("posterImage",{}); thumb=poster.get("large") or poster.get("medium")
+                if thumb:
+                    title=a.get("canonicalTitle") or "Kitsu manga"
+                    out.append({"title":title,"thumb":thumb,"url":thumb,"source":"Kitsu","landing":f"https://kitsu.io/manga/{e.get('id','')}","meta":f"{title}\n来源：Kitsu\n目录封面候选，不保证为官方出版封面。"})
+            return out
+
+        for i, term in enumerate(variants):
+            jobs[f"Wikimedia {i+1}"]=lambda term=term: commons(term)
+            if i < 2: jobs[f"Openverse {i+1}"]=lambda term=term: openverse(term)
+        jobs.update({"Google Books":google,"Jikan Manga":lambda:jikan("manga","Jikan"),"Jikan Anime":lambda:jikan("anime","Jikan Anime"),"Kitsu":kitsu})
+        merged={}; errors=[]
+        with ThreadPoolExecutor(max_workers=7) as executor:
+            futures={executor.submit(fn):name for name,fn in jobs.items()}
+            for future in as_completed(futures):
+                name=futures[future]
+                try:
+                    for entry in future.result(): merged[entry["url"]]=entry
+                except Exception as exc: errors.append(f"{name}: {exc}")
+
+        terms=[part.casefold() for part in re.findall(r"[\w\u4e00-\u9fff]+",query) if len(part)>1]
+        ranked=[]
+        for entry in merged.values():
+            title=entry["title"].casefold(); matches=sum(1 for term in terms if term in title)
+            if terms and matches==0: continue
+            bonus=sum(2 for word in ("cover","manga","comic","volume","表紙","封面") if word in title)
+            ranked.append((matches*10+bonus,entry))
+        ranked.sort(key=lambda pair:(-pair[0],pair[1]["title"].casefold()))
+        candidates=[entry for _,entry in ranked[:40]]
+        def fetch_thumb(entry):
+            from urllib.request import Request, urlopen
+            req=Request(entry["thumb"],headers=headers)
+            with urlopen(req,timeout=6) as response: return entry,response.read()
+        results=[]
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            futures=[executor.submit(fetch_thumb,e) for e in candidates]
+            for future in as_completed(futures):
+                try: results.append(future.result())
+                except Exception: pass
+        self.signals.finished.emit(self.generation,results,"；".join(errors[:3]))
+
+
 class ComicReader(QMainWindow):
     def __init__(self, standalone_path: str | None = None):
         super().__init__()
@@ -350,11 +526,23 @@ class ComicReader(QMainWindow):
         self._library_cards = {}
         self._directory_index: dict[str, dict] = {}
         self._directory_index_path = self._library_data_path.parent / "directory_index.json"
-        try:
-            cached_index = json.loads(self._directory_index_path.read_text(encoding="utf-8"))
-            self._directory_index = cached_index if isinstance(cached_index, dict) else {}
-        except Exception:
-            self._directory_index = {}
+        self._index_corrupt = False
+        self._index_error = ""
+        if self._directory_index_path.exists():
+            try:
+                cached_index = json.loads(self._directory_index_path.read_text(encoding="utf-8"))
+                if not isinstance(cached_index, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, dict)
+                    or not isinstance(v.get("own_files", []), list)
+                    or not isinstance(v.get("children", []), list)
+                    for k, v in cached_index.items()
+                ):
+                    raise ValueError("索引结构不完整")
+                self._directory_index = cached_index
+            except Exception as exc:
+                self._directory_index = {}
+                self._index_corrupt = True
+                self._index_error = str(exc)
         self._scan_dialog = None
         self._scan_dialog_label = None
         self._scan_dialog_bar = None
@@ -365,8 +553,8 @@ class ComicReader(QMainWindow):
             self._configure_standalone_reader()
         else:
             self._build_navigation_shortcuts()
-            self.home_hint.setText("正在加载漫画库…")
-            QTimer.singleShot(0, self._refresh_recent)
+            self.home_hint.setText("正在加载本地漫画库索引…")
+            QTimer.singleShot(0, self._startup_library_load)
 
     def _build_ui(self):
         """Build a simple three-level UI: library -> series -> reader."""
@@ -488,7 +676,25 @@ class ComicReader(QMainWindow):
         self.volume_grid.setContentsMargins(2, 4, 2, 4)
         self.volume_grid.setSpacing(20)
         self.volume_scroll.setWidget(self.volume_content)
-        series_layout.addWidget(self.volume_scroll, 1)
+        self.series_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.series_sidebar = QWidget()
+        series_side_layout = QVBoxLayout(self.series_sidebar)
+        series_side_layout.setContentsMargins(0, 0, 8, 0)
+        series_side_header = QHBoxLayout()
+        series_side_header.addWidget(QLabel("本系列漫画"), 1)
+        self.series_sidebar_hide_button = QPushButton("隐藏列表")
+        self.series_sidebar_hide_button.clicked.connect(self._toggle_series_sidebar)
+        series_side_header.addWidget(self.series_sidebar_hide_button)
+        series_side_layout.addLayout(series_side_header)
+        self.series_cbz_list = QListWidget()
+        self.series_cbz_list.itemDoubleClicked.connect(lambda item: self._start_reading(item.data(Qt.ItemDataRole.UserRole)))
+        series_side_layout.addWidget(self.series_cbz_list, 1)
+        self.series_splitter.addWidget(self.series_sidebar)
+        self.series_splitter.addWidget(self.volume_scroll)
+        self.series_splitter.setStretchFactor(1, 1)
+        self.series_splitter.setSizes([210, 1000])
+        series_layout.addWidget(self.series_splitter, 1)
+        self._series_sidebar_collapsed = False
         self.stack.addWidget(self.series_page)
 
         # Reader: volume navigation at left, page and thumbnail strip at right.
@@ -587,9 +793,10 @@ class ComicReader(QMainWindow):
         self.work_status.setStyleSheet("border:0; padding-left:8px;")
         self.work_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.statusBar().addPermanentWidget(self.work_status)
+        self.statusBar().setSizeGripEnabled(False)
+        self.statusBar().setStyleSheet("QStatusBar::item { border: 0px; } QStatusBar { border: 0px; }")
         self.check_update_button = QPushButton("检查更新")
-        self.check_update_button.setVisible(False)  # kept for updater integration
-        self.statusBar().addPermanentWidget(self.check_update_button)
+        self.check_update_button.setVisible(False)  # kept for updater integration; not inserted into status bar
 
         self.setStyleSheet("""
             QMainWindow, QWidget { background:#202329; color:#e8ebf0; }
@@ -662,6 +869,11 @@ class ComicReader(QMainWindow):
         self._sidebar_collapsed = not self._sidebar_collapsed
         self.volume_sidebar.setVisible(not self._sidebar_collapsed)
         self.sidebar_toggle_button.setText("展开列表" if self._sidebar_collapsed else "收起列表")
+
+    def _toggle_series_sidebar(self):
+        self._series_sidebar_collapsed = not self._series_sidebar_collapsed
+        self.series_sidebar.setVisible(not self._series_sidebar_collapsed)
+        self.series_sidebar_hide_button.setText("显示列表" if self._series_sidebar_collapsed else "隐藏列表")
 
     def _initialize_library(self):
         answer = QMessageBox.question(
@@ -898,10 +1110,61 @@ class ComicReader(QMainWindow):
                 found.append(Path(current).resolve())
         return found
 
+    def _startup_library_load(self):
+        if self._standalone_mode:
+            return
+        if self._index_corrupt:
+            self.home_hint.setText("本地索引损坏，旧索引文件已保留；请点击刷新并确认重新扫描。")
+            self.work_status.setText("● 索引异常")
+            return
+        if self._directory_index:
+            self._render_cached_library()
+            # Compare directory metadata in the background; cached entries remain visible.
+            self._refresh_recent()
+        else:
+            self._refresh_recent()
+
+    def _render_cached_library(self):
+        roots = [os.path.normpath(os.path.abspath(v)) for v in self._library_data.get("roots", [])]
+        if self.browse_mode == "C":
+            manual = self._library_data.get("manual_root")
+            roots = [os.path.normpath(os.path.abspath(manual))] if manual else []
+        entries = {}
+        for root in roots:
+            key = next((k for k in self._directory_index if os.path.normcase(k) == os.path.normcase(root)), None)
+            if not key:
+                continue
+            item = self._directory_index[key]
+            if self.browse_mode == "B":
+                for folder, record in self._directory_index.items():
+                    if (folder == key or folder.startswith(key + os.sep)) and record.get("own_files"):
+                        entries[folder] = {"folder": folder, "own_files": record.get("own_files", []), "child_count": 0}
+            elif item.get("has_comics"):
+                entries[key] = {"folder": key, "own_files": item.get("own_files", []), "child_count": item.get("child_count", 0)}
+        recent = []
+        total = 0
+        for folder, record in self._directory_index.items():
+            if not any(folder == root or folder.startswith(root + os.sep) for root in roots):
+                continue
+            files = record.get("own_files", [])
+            total += len(files)
+            for path in files:
+                try:
+                    recent.append((os.path.getmtime(path), path))
+                except OSError:
+                    # Keep stale paths visible until the background comparison confirms removal.
+                    recent.append((0, path))
+        result = {"roots": roots, "entries": entries, "total_cbz": total,
+                  "recent_cbz": [p for _, p in sorted(recent, reverse=True)[:30]],
+                  "directory_index": self._directory_index, "cached": True}
+        self._library_scan_finished(self._library_scan_generation, result)
+        self.work_status.setText("● 已加载本地索引，正在检查变化…")
+
     def _refresh_recent(self):
         if self._standalone_mode:
             return
-        self._recent = [v for v in self._recent if Path(v).is_file()]
+        # Explicit refresh is the user's consent to rebuild a damaged/missing index.
+        self._index_corrupt = False
         roots = []
         for value in self._library_data.get("roots", []):
             path = os.path.normpath(os.path.abspath(value))
@@ -918,8 +1181,13 @@ class ComicReader(QMainWindow):
         if self.browse_mode == "C":
             manual = self._library_data.get("manual_root")
             roots = [os.path.normpath(os.path.abspath(manual))] if manual else []
-        self._clear_grid(self.home_grid)
-        self.home_hint.setText("正在后台扫描漫画目录…")
+        if not roots:
+            self.home_hint.setText("尚未选择漫画库目录；现有索引不会被清空。")
+            self.work_status.setText("● 等待目录")
+            return
+        if not self._directory_index:
+            self._clear_grid(self.home_grid)
+        self.home_hint.setText("正在后台比较漫画目录…")
         self.work_status.setText("● 正在扫描漫画库…")
         self.library_path_label.setText("漫画库目录")
         self.library_root_list.clear()
@@ -940,7 +1208,7 @@ class ComicReader(QMainWindow):
         self._library_scan_running = True
         worker = LibraryScanWorker(
             generation, roots, self.browse_mode,
-            self._library_data.get("series", {}), str(self._cache_root),
+            self._library_data.get("series", {}), str(self._cache_root), self._directory_index,
         )
         worker.signals.scanned.connect(self._library_scan_finished)
         worker.signals.cover_ready.connect(self._library_cover_ready)
@@ -964,7 +1232,9 @@ class ComicReader(QMainWindow):
         if generation == self._library_scan_generation:
             self._library_scan_running = False
             self._library_scan_worker = None
-            self.work_status.setText("● 就绪")
+            if not getattr(self, "_library_scan_failed", False):
+                self.work_status.setText("● 就绪")
+            self._library_scan_failed = False
             if self._scan_dialog is not None:
                 self._scan_dialog.accept()
                 self._scan_dialog = None
@@ -999,7 +1269,8 @@ class ComicReader(QMainWindow):
             self._start_library_scan(roots)
             return
         if not isinstance(result, dict) or result.get("error"):
-            self.home_hint.setText("漫画库扫描失败：" + str(result.get("error", "未知错误")))
+            self._library_scan_failed = True
+            self.home_hint.setText("漫画库检查失败，继续使用上次成功的索引：" + str(result.get("error", "未知错误")))
             self.work_status.setText("● 扫描失败")
             if self._scan_dialog is not None:
                 self._scan_dialog_label.setText("扫描失败：" + str(result.get("error", "未知错误")))
@@ -1015,6 +1286,9 @@ class ComicReader(QMainWindow):
                 self._directory_index_path.parent.mkdir(parents=True, exist_ok=True)
                 temp_index = self._directory_index_path.with_suffix(".tmp")
                 temp_index.write_text(json.dumps(scanned_index, ensure_ascii=False), encoding="utf-8")
+                if self._directory_index_path.exists():
+                    backup = self._directory_index_path.with_suffix(".json.bak")
+                    backup.write_bytes(self._directory_index_path.read_bytes())
                 temp_index.replace(self._directory_index_path)
             except OSError:
                 pass
@@ -1059,6 +1333,14 @@ class ComicReader(QMainWindow):
         self.series_title_label.setText(Path(self.series_root).name + (f"  ·  作者：{author}" if author else ""))
         self._clear_grid(self.volume_grid)
         files = [p for p in self.series_items if Path(p).suffix.lower() == ".cbz"]
+        self.series_cbz_list.clear()
+        for path in files:
+            entry = QListWidgetItem(Path(path).stem)
+            entry.setToolTip(path)
+            entry.setData(Qt.ItemDataRole.UserRole, path)
+            self.series_cbz_list.addItem(entry)
+        self.series_sidebar.setVisible(not self._series_sidebar_collapsed)
+        self.series_sidebar_hide_button.setText("显示列表" if self._series_sidebar_collapsed else "隐藏列表")
         columns = max(1, min(7, max(1, self.volume_scroll.viewport().width()) // 230))
         slot = 0
         for path in files:
@@ -1087,8 +1369,6 @@ class ComicReader(QMainWindow):
 
     def _start_reading(self, path: str):
         self.open_cbz(path)
-        if self.archive_path == path:
-            self.stack.setCurrentWidget(self.reader_page)
 
     def _reader_volume_clicked(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
@@ -1133,6 +1413,7 @@ class ComicReader(QMainWindow):
         self._show_home()
         labels = {"A": "完整目录层级", "B": "纯漫画入口", "C": "手动入口目录"}
         self.status.setText(f"漫画库模式：{labels[mode]}")
+        self._refresh_recent()
 
     def _choose_manual_root(self):
         folder = QFileDialog.getExistingDirectory(self, "选择手动入口目录", "")
@@ -1228,6 +1509,8 @@ class ComicReader(QMainWindow):
             self._show_home()
         elif name == "sidebar" and self.stack.currentWidget() == self.reader_page:
             self._toggle_sidebar()
+        elif name == "sidebar" and self.stack.currentWidget() == self.series_page:
+            self._toggle_series_sidebar()
         elif name == "fullscreen" and self.stack.currentWidget() == self.reader_page:
             self.toggle_fullscreen()
         elif name == "faster":
@@ -1368,7 +1651,6 @@ class ComicReader(QMainWindow):
         search_row.addWidget(query_edit, 1)
         search_row.addWidget(search_button)
         layout.addLayout(search_row)
-
         result_list = QListWidget()
         result_list.setViewMode(QListWidget.ViewMode.IconMode)
         result_list.setIconSize(QSize(140, 180))
@@ -1376,149 +1658,51 @@ class ComicReader(QMainWindow):
         result_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         result_list.setSpacing(8)
         layout.addWidget(result_list, 1)
-        hint = QLabel("图片来源：Wikimedia Commons。选择封面后点击“使用所选封面”。")
+        hint = QLabel("在线搜索将在后台执行，搜索期间仍可操作其他窗口。")
         layout.addWidget(hint)
         buttons = QDialogButtonBox()
         use_button = buttons.addButton("使用所选封面", QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
-
         image_records = {}
+        generation = {"value": 0}
+
+        def search_finished(token, results, errors):
+            if token != generation["value"] or not dialog.isVisible():
+                return
+            search_button.setEnabled(True)
+            query_edit.setEnabled(True)
+            result_list.clear()
+            image_records.clear()
+            for entry, image_bytes in results:
+                pixmap = QPixmap()
+                if not pixmap.loadFromData(image_bytes):
+                    continue
+                item = QListWidgetItem(QIcon(pixmap), f"[{entry['source']}] {entry['title']}")
+                item.setToolTip(entry.get("meta") or f"{entry['title']}\n来源：{entry['source']}\n详情：{entry['landing']}\n来源或授权信息需自行核实。")
+                result_list.addItem(item)
+                image_records[item] = (entry["url"], entry["title"])
+            if result_list.count():
+                hint.setText(f"找到 {result_list.count()} 张候选图片。来源和许可信息请查看提示。")
+            else:
+                hint.setText("没有找到匹配图片。" + (f" 部分来源不可用：{errors}" if errors else "可尝试作品英文名、日文名或更短关键词。"))
 
         def search_images():
             query = query_edit.text().strip()
             if not query:
                 return
+            generation["value"] += 1
+            token = generation["value"]
             result_list.clear()
             image_records.clear()
-            hint.setText("正在搜索 Wikimedia Commons、Openverse 和 Google Books…")
-            QApplication = __import__("PySide6.QtWidgets", fromlist=["QApplication"]).QApplication
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-            try:
-                from urllib.parse import urlencode
-                from urllib.request import Request, urlopen
-                variants = [query, f"{query} manga cover", f"{query} comic cover", f"{query} light novel cover"]
-                if any(ord(ch) > 127 for ch in query):
-                    variants.extend([f"{query} 漫画 封面", f"{query} 公式", f"{query} 同人誌 表紙"])
-                merged = {}
-                errors = []
-                # Wikimedia Commons: free media repository.
-                for candidate in variants[:4]:
-                    try:
-                        api = "https://commons.wikimedia.org/w/api.php?" + urlencode({
-                            "action": "query", "generator": "search", "gsrsearch": candidate,
-                            "gsrnamespace": 6, "gsrlimit": 10, "prop": "imageinfo",
-                            "iiprop": "url", "iiurlwidth": 240, "format": "json"})
-                        req = Request(api, headers={"User-Agent": "ComicBox/0.2.19 (desktop comic reader)"})
-                        with urlopen(req, timeout=9) as response:
-                            payload = json.loads(response.read().decode("utf-8"))
-                        for entry in ((payload.get("query") or {}).get("pages") or {}).values():
-                            info = (entry.get("imageinfo") or [{}])[0]
-                            if info.get("url"):
-                                merged[info["url"]] = {"title": entry.get("title", "Wikimedia image"), "thumb": info.get("thumburl") or info["url"], "url": info["url"], "source": "Wikimedia Commons", "landing": info.get("descriptionurl", info["url"])}
-                    except Exception as exc:
-                        errors.append("Wikimedia Commons: " + str(exc))
-                # Openverse: openly-licensed image index; retain attribution/license metadata.
-                for candidate in variants[:3]:
-                    try:
-                        api = "https://api.openverse.org/v1/images/?" + urlencode({"q": candidate, "page_size": 12, "mature": "false"})
-                        req = Request(api, headers={"User-Agent": "ComicBox/0.2.19 (desktop comic reader)"})
-                        with urlopen(req, timeout=10) as response:
-                            payload = json.loads(response.read().decode("utf-8"))
-                        for entry in payload.get("results", []):
-                            url = entry.get("url")
-                            if url:
-                                title = entry.get("title") or "Openverse image"
-                                meta = f"{title}\n来源：Openverse / {entry.get('provider','')}\n作者：{entry.get('creator','未知')}\n许可：{entry.get('license','未知')}\n详情：{entry.get('foreign_landing_url','')}"
-                                merged[url] = {"title": title, "thumb": entry.get("thumbnail") or url, "url": url, "source": "Openverse", "landing": entry.get("foreign_landing_url") or url, "meta": meta}
-                    except Exception as exc:
-                        errors.append("Openverse: " + str(exc))
-                # Google Books: useful for commercial manga/light-novel book covers.
-                try:
-                    api = "https://www.googleapis.com/books/v1/volumes?" + urlencode({"q": query, "maxResults": 20, "printType": "books"})
-                    req = Request(api, headers={"User-Agent": "ComicBox/0.2.19"})
-                    with urlopen(req, timeout=9) as response:
-                        payload = json.loads(response.read().decode("utf-8"))
-                    for entry in payload.get("items", []):
-                        volume = entry.get("volumeInfo", {})
-                        links = volume.get("imageLinks", {})
-                        thumb = links.get("thumbnail") or links.get("smallThumbnail")
-                        if thumb:
-                            thumb = thumb.replace("http://", "https://")
-                            title = volume.get("title", "Google Books")
-                            merged[thumb] = {"title": title, "thumb": thumb, "url": thumb, "source": "Google Books", "landing": volume.get("infoLink", thumb), "meta": f"{title}\n来源：Google Books\n作者：{', '.join(volume.get('authors', []))}"}
-                except Exception as exc:
-                    errors.append("Google Books: " + str(exc))
-                # Anime/manga catalogue sources help resolve character/series aliases.
-                for source_name, endpoint in (("Jikan", "https://api.jikan.moe/v4/manga"),
-                                              ("Jikan Anime", "https://api.jikan.moe/v4/anime")):
-                    try:
-                        api = endpoint + "?" + urlencode({"q": query, "limit": 12})
-                        req = Request(api, headers={"User-Agent": "ComicBox/0.2.19"})
-                        with urlopen(req, timeout=8) as response:
-                            payload = json.loads(response.read().decode("utf-8"))
-                        for entry in payload.get("data", []):
-                            images = entry.get("images", {}).get("jpg", {})
-                            thumb = images.get("large_image_url") or images.get("image_url")
-                            if thumb:
-                                title = entry.get("title") or entry.get("title_english") or source_name
-                                merged[thumb] = {"title": title, "thumb": thumb, "url": thumb,
-                                                 "source": source_name, "landing": entry.get("url", thumb),
-                                                 "meta": f"{title}\n来源：{source_name}\n注意：目录封面候选，不保证为官方出版封面。"}
-                    except Exception as exc:
-                        errors.append(source_name + ": " + str(exc))
-                try:
-                    api = "https://kitsu.io/api/edge/manga?" + urlencode({"filter[text]": query, "page[limit]": 12})
-                    req = Request(api, headers={"Accept": "application/vnd.api+json", "User-Agent": "ComicBox/0.2.19"})
-                    with urlopen(req, timeout=8) as response:
-                        payload = json.loads(response.read().decode("utf-8"))
-                    for entry in payload.get("data", []):
-                        attrs = entry.get("attributes", {})
-                        poster = attrs.get("posterImage", {})
-                        thumb = poster.get("large") or poster.get("medium")
-                        if thumb:
-                            title = attrs.get("canonicalTitle") or "Kitsu manga"
-                            merged[thumb] = {"title": title, "thumb": thumb, "url": thumb,
-                                             "source": "Kitsu", "landing": f"https://kitsu.io/manga/{entry.get('id', '')}",
-                                             "meta": f"{title}\n来源：Kitsu\n注意：目录封面候选，不保证为官方出版封面。"}
-                except Exception as exc:
-                    errors.append("Kitsu: " + str(exc))
-
-                query_terms = [part.casefold() for part in re.findall(r"[\w\u4e00-\u9fff]+", query) if len(part) > 1]
-                ranked = []
-                for entry in merged.values():
-                    title = entry["title"].casefold()
-                    matches = sum(1 for term in query_terms if term in title)
-                    # Reject obviously unrelated hits; do not pretend these are verified official covers.
-                    if query_terms and matches == 0:
-                        continue
-                    bonus = sum(2 for word in ("cover", "manga", "comic", "volume", "表紙", "封面") if word in title)
-                    ranked.append((matches * 10 + bonus, entry))
-                ranked.sort(key=lambda pair: (-pair[0], pair[1]["title"].casefold()))
-                for _, entry in ranked[:60]:
-                    try:
-                        req = Request(entry["thumb"], headers={"User-Agent": "ComicBox/0.2.19"})
-                        with urlopen(req, timeout=7) as response:
-                            image_bytes = response.read()
-                        pixmap = QPixmap()
-                        if not pixmap.loadFromData(image_bytes):
-                            continue
-                        label = f"[{entry['source']}] {entry['title']}"
-                        item = QListWidgetItem(QIcon(pixmap), label)
-                        item.setToolTip(entry.get("meta") or f"{entry['title']}\n来源：{entry['source']}\n详情：{entry['landing']}\n注意：来源或授权信息需自行核实。")
-                        result_list.addItem(item)
-                        image_records[item] = (entry["url"], entry["title"])
-                    except Exception:
-                        continue
-                if result_list.count():
-                    hint.setText(f"共找到 {result_list.count()} 张候选图片，来自 Wikimedia Commons、Openverse、Google Books、Jikan、Kitsu。相关性已初步排序；并非全部为官方封面，请查看来源和许可信息。")
-                else:
-                    hint.setText("没有找到匹配图片。可尝试作品英文名、日文名或更短关键词。" + (" 部分来源不可用：" + "；".join(errors[:2]) if errors else ""))
-            except Exception as exc:
-                hint.setText(f"在线搜索失败：{exc}")
-            finally:
-                QApplication.restoreOverrideCursor()
+            hint.setText("正在后台搜索多个图片来源并下载候选缩略图…")
+            search_button.setEnabled(False)
+            query_edit.setEnabled(False)
+            worker = CoverSearchWorker(token, query)
+            worker.signals.finished.connect(search_finished)
+            self._cover_search_worker = worker
+            self._pool.start(worker)
 
         def apply_selected():
             item = result_list.currentItem()
@@ -1528,19 +1712,19 @@ class ComicReader(QMainWindow):
             original_url, title = image_records[item]
             try:
                 from urllib.request import Request, urlopen
-                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.12"})
-                with urlopen(request, timeout=20) as response:
+                request = Request(original_url, headers={"User-Agent": "ComicBox/0.2.192"})
+                with urlopen(request, timeout=10) as response:
                     image_bytes = response.read()
                 pixmap = QPixmap()
                 if not pixmap.loadFromData(image_bytes):
                     raise ValueError("下载内容不是有效图片")
                 cover_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "covers"
                 cover_dir.mkdir(parents=True, exist_ok=True)
-                target = cover_dir / (hashlib.sha256(target_folder.encode("utf-8")).hexdigest() + ".jpg")
-                if not pixmap.save(str(target), "JPG", quality=94):
+                cover_path = cover_dir / (hashlib.sha256(target_folder.encode("utf-8")).hexdigest() + ".jpg")
+                if not pixmap.save(str(cover_path), "JPG", quality=94):
                     raise OSError("无法保存封面图片")
                 record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
-                record["cover"] = str(target)
+                record["cover"] = str(cover_path)
                 record["cover_source"] = "online"
                 record["cover_credit"] = title
                 self._save_library_data()
@@ -1554,8 +1738,6 @@ class ComicReader(QMainWindow):
         search_button.clicked.connect(search_images)
         query_edit.returnPressed.connect(search_images)
         use_button.clicked.connect(apply_selected)
-        result_list.itemDoubleClicked.connect(lambda _item: apply_selected())
-        search_images()
         dialog.exec()
 
     def _upload_cover(self, target: str | None = None):
@@ -1705,7 +1887,7 @@ class ComicReader(QMainWindow):
 
     @Slot(str, object, str)
     def _archive_open_finished(self, path: str, pages, error: str):
-        if path != self._standalone_path and self._standalone_mode:
+        if self._standalone_mode and path != self._standalone_path:
             return
         if error:
             QMessageBox.critical(self, "无法打开 CBZ", error)
@@ -1713,22 +1895,9 @@ class ComicReader(QMainWindow):
         self._open_cbz_with_pages(path, list(pages))
 
     def open_cbz(self, path: str):
-        # Library-mode callers retain the same public API. Standalone launch is async.
-        if self._standalone_mode:
-            self._open_cbz_async(path)
-            return
-        try:
-            with zipfile.ZipFile(path, "r") as archive:
-                pages = sorted([name for name in archive.namelist()
-                                if not name.startswith("__MACOSX/")
-                                and not name.endswith("/")
-                                and Path(name).suffix.lower() in IMAGE_EXTENSIONS], key=natural_key)
-            if not pages:
-                raise ValueError("这个 CBZ 文件中没有找到可显示的图片。")
-        except Exception as exc:
-            QMessageBox.critical(self, "无法打开 CBZ", str(exc))
-            return
-        self._open_cbz_with_pages(path, pages)
+        # Always read the ZIP central directory off the GUI thread. This keeps both
+        # Explorer double-click launch and in-app volume switching responsive.
+        self._open_cbz_async(path)
 
     def _open_cbz_with_pages(self, path: str, pages: list[str]):
         if self.series_root and Path(path).resolve().parent != Path(self.series_root).resolve():

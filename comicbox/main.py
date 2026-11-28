@@ -19,10 +19,10 @@ def resource_path(relative_path: str) -> str:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ComicBox")
-    app.setWindowIcon(QIcon(resource_path("assets/comicbox.png")))
+    app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
 
     window = ComicReader()
-    window.setWindowIcon(QIcon(resource_path("assets/comicbox.png")))
+    window.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
     window.show()
 
     def check_updates():

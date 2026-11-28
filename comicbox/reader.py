@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
-    QDialog, QLineEdit, QDialogButtonBox, QGridLayout,
+    QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget,
+    QFrame, QMenu, QScrollBar,
 )
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -138,68 +139,120 @@ class ComicReader(QMainWindow):
         self._refresh_recent()
 
     def _build_ui(self):
-        toolbar = QToolBar("工具栏")
-        toolbar.setMovable(False)
-        self.addToolBar(toolbar)
-        for label, callback in [
-            ("打开 CBZ", self.open_dialog), ("打开文件夹", self.open_folder_dialog),
-            ("上一页", self.previous_page),
-            ("下一页", self.next_page), ("适应窗口", self.fit_page),
-            ("全屏 F11", self.toggle_fullscreen),
-        ]:
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            toolbar.addWidget(button)
-        self.check_update_button = QPushButton("检查更新")
-        toolbar.addWidget(self.check_update_button)
-        self.status = QLabel("打开一个 CBZ 文件开始阅读")
-        toolbar.addWidget(self.status)
+        """Build a simple three-level UI: library -> series -> reader."""
+        self.stack = QStackedWidget()
+        self.setCentralWidget(self.stack)
+
+        # Home: all registered series.
+        self.home_page = QWidget()
+        home_layout = QVBoxLayout(self.home_page)
+        home_layout.setContentsMargins(28, 22, 28, 22)
+        home_layout.setSpacing(18)
+        home_header = QHBoxLayout()
+        brand = QLabel("ComicBox")
+        brand.setStyleSheet("font-size:26px;font-weight:700;color:#f5f6f8;")
+        home_header.addWidget(brand)
+        home_header.addStretch(1)
+        self.add_series_button = QPushButton("＋ 添加系列")
+        self.add_series_button.clicked.connect(self.open_folder_dialog)
+        home_header.addWidget(self.add_series_button)
+        self.home_settings_button = QToolButton()
+        self.home_settings_button.setText("⚙ 设置")
+        self.home_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.home_settings_button.setMenu(self._create_settings_menu())
+        home_header.addWidget(self.home_settings_button)
+        home_layout.addLayout(home_header)
+        self.home_hint = QLabel("你的漫画系列")
+        self.home_hint.setStyleSheet("color:#9ba3af;font-size:13px;")
+        home_layout.addWidget(self.home_hint)
+        self.home_scroll = QScrollArea()
+        self.home_scroll.setWidgetResizable(True)
+        self.home_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.home_content = QWidget()
+        self.home_grid = QGridLayout(self.home_content)
+        self.home_grid.setContentsMargins(2, 4, 2, 4)
+        self.home_grid.setSpacing(20)
+        self.home_scroll.setWidget(self.home_content)
+        home_layout.addWidget(self.home_scroll, 1)
+        self.stack.addWidget(self.home_page)
+
+        # Series: one card per CBZ. Cards remain separate even if names repeat.
+        self.series_page = QWidget()
+        series_layout = QVBoxLayout(self.series_page)
+        series_layout.setContentsMargins(24, 18, 24, 22)
+        series_layout.setSpacing(16)
+        series_header = QHBoxLayout()
+        self.back_home_button = QPushButton("← 首页")
+        self.back_home_button.clicked.connect(self._show_home)
+        series_header.addWidget(self.back_home_button)
+        self.series_title_label = QLabel("系列")
+        self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
+        series_header.addWidget(self.series_title_label, 1)
+        self.series_settings_button = QToolButton()
+        self.series_settings_button.setText("⚙ 设置")
+        self.series_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.series_settings_button.setMenu(self._create_settings_menu())
+        series_header.addWidget(self.series_settings_button)
+        series_layout.addLayout(series_header)
+        self.series_cover_label = QLabel()
+        self.series_cover_label.setVisible(False)
+        series_layout.addWidget(self.series_cover_label)
+        self.volume_scroll = QScrollArea()
+        self.volume_scroll.setWidgetResizable(True)
+        self.volume_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.volume_content = QWidget()
+        self.volume_grid = QGridLayout(self.volume_content)
+        self.volume_grid.setContentsMargins(2, 4, 2, 4)
+        self.volume_grid.setSpacing(20)
+        self.volume_scroll.setWidget(self.volume_content)
+        series_layout.addWidget(self.volume_scroll, 1)
+        self.stack.addWidget(self.series_page)
+
+        # Reader: volume navigation at left, page and thumbnail strip at right.
+        self.reader_page = QWidget()
+        reader_root = QVBoxLayout(self.reader_page)
+        reader_root.setContentsMargins(0, 0, 0, 0)
+        reader_root.setSpacing(0)
+        reader_header = QHBoxLayout()
+        reader_header.setContentsMargins(12, 8, 12, 8)
+        self.reader_home_button = QPushButton("← 返回首页")
+        self.reader_home_button.clicked.connect(self._show_home)
+        reader_header.addWidget(self.reader_home_button)
+        self.reader_title_label = QLabel("ComicBox")
+        self.reader_title_label.setStyleSheet("font-weight:600;font-size:15px;")
+        reader_header.addWidget(self.reader_title_label, 1)
+        self.reader_settings_button = QToolButton()
+        self.reader_settings_button.setText("⚙ 设置")
+        self.reader_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.reader_settings_button.setMenu(self._create_settings_menu())
+        reader_header.addWidget(self.reader_settings_button)
+        reader_root.addLayout(reader_header)
 
         splitter = QSplitter()
         splitter.setChildrenCollapsible(False)
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(8, 8, 8, 8)
-        left_layout.addWidget(QLabel("系列 / 漫画卷（双击打开）"))
-        self.recent_list = QListWidget()
-        self.recent_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
-        self.recent_list.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.recent_list.itemDoubleClicked.connect(self._open_recent_item)
-        self.recent_list.model().rowsMoved.connect(self._save_series_order)
-        left_layout.addWidget(self.recent_list)
-        left_layout.addWidget(QLabel("系列阅读模式"))
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem("模式 A：连续连载", "continuous")
-        self.mode_combo.addItem("模式 B：独立 CBZ", "independent")
-        self.mode_combo.currentIndexChanged.connect(self._change_series_mode)
-        left_layout.addWidget(self.mode_combo)
-        cover_row = QHBoxLayout()
-        self.search_cover_button = QPushButton("搜索封面")
-        self.search_cover_button.clicked.connect(self._search_cover)
-        self.upload_cover_button = QPushButton("上传封面")
-        self.upload_cover_button.clicked.connect(self._upload_cover)
-        cover_row.addWidget(self.search_cover_button)
-        cover_row.addWidget(self.upload_cover_button)
-        left_layout.addLayout(cover_row)
-        self.cover_preview = QLabel("系列封面")
-        self.cover_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.cover_preview.setFixedHeight(110)
-        self.cover_preview.setStyleSheet("background:#191c21;border:1px solid #3b414b;")
-        left_layout.addWidget(self.cover_preview)
-        add_button = QPushButton("添加 / 打开 CBZ…")
-        add_button.clicked.connect(self.open_dialog)
-        left_layout.addWidget(add_button)
-        left.setMinimumWidth(210)
+        self.volume_sidebar = QWidget()
+        sidebar_layout = QVBoxLayout(self.volume_sidebar)
+        sidebar_layout.setContentsMargins(10, 8, 8, 8)
+        sidebar_layout.addWidget(QLabel("本系列"))
+        self.reader_volume_list = QListWidget()
+        self.reader_volume_list.setMinimumWidth(170)
+        self.reader_volume_list.setMaximumWidth(260)
+        self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
+        self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self.reader_volume_list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.reader_volume_list.model().rowsMoved.connect(self._save_series_order)
+        sidebar_layout.addWidget(self.reader_volume_list, 1)
+        splitter.addWidget(self.volume_sidebar)
 
         reader_area = QWidget()
         reader_layout = QVBoxLayout(reader_area)
         reader_layout.setContentsMargins(0, 0, 0, 0)
         reader_layout.setSpacing(5)
-        self.page_label = QLabel("ComicBox")
+        self.page_label = QLabel("选择一本 CBZ 开始阅读")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.page_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.page_label.setMinimumHeight(220)
-        self.page_label.setStyleSheet("background:#17191d;color:#aeb4bf;")
+        self.page_label.setStyleSheet("background:#15171b;color:#aeb4bf;")
         reader_layout.addWidget(self.page_label, 1)
 
         thumb_bar = QWidget()
@@ -208,11 +261,9 @@ class ComicReader(QMainWindow):
         thumb_layout.setSpacing(8)
         self.thumb_scroll = ThumbnailScrollArea()
         self.thumb_scroll.setWidgetResizable(False)
-        # Hide the native horizontal scrollbar/slider while retaining wheel navigation.
         self.thumb_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.thumb_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.thumb_scroll.setFixedHeight(int(self._thumb_size * 1.55) + 34)
-        self.thumb_scroll.setStyleSheet("QScrollArea { background:#191c21; border:1px solid #3b414b; }")
         self.thumb_container = QWidget()
         self.thumb_layout = QHBoxLayout(self.thumb_container)
         self.thumb_layout.setContentsMargins(5, 4, 5, 4)
@@ -221,19 +272,226 @@ class ComicReader(QMainWindow):
         self.thumb_scroll.horizontalScrollBar().valueChanged.connect(self._load_visible_thumbnails)
         thumb_layout.addWidget(self.thumb_scroll, 1)
         reader_layout.addWidget(thumb_bar)
-
-        splitter.addWidget(left)
         splitter.addWidget(reader_area)
         splitter.setStretchFactor(1, 1)
-        self.setCentralWidget(splitter)
+        splitter.setSizes([210, 1000])
+        reader_root.addWidget(splitter, 1)
+        self.stack.addWidget(self.reader_page)
+
+        self.status = QLabel("添加一个系列文件夹开始使用 ComicBox")
+        self.statusBar().addWidget(self.status)
+        self.check_update_button = QPushButton("检查更新")
+        self.check_update_button.setVisible(False)  # kept for updater integration
+        self.statusBar().addPermanentWidget(self.check_update_button)
+
         self.setStyleSheet("""
-            QMainWindow, QWidget { background:#22252b; color:#e7eaf0; }
-            QToolBar { background:#2b2f37; spacing:6px; padding:5px; }
-            QPushButton { background:#3a404b; border:1px solid #505866; border-radius:5px;
-                          padding:6px 10px; color:#f2f4f8; }
-            QPushButton:hover { background:#4a5260; }
-            QListWidget { background:#191c21; border:1px solid #3b414b; }
+            QMainWindow, QWidget { background:#202329; color:#e8ebf0; }
+            QToolBar { background:#292e36; spacing:6px; padding:5px; }
+            QPushButton, QToolButton { background:#303640; border:1px solid #414a57; border-radius:7px; padding:7px 12px; color:#f2f4f8; }
+            QPushButton:hover, QToolButton:hover { background:#3d4653; }
+            QListWidget { background:#171a1f; border:1px solid #343b45; border-radius:7px; padding:4px; }
+            QScrollArea { background:transparent; }
+            QMenu { background:#282d35; color:#f1f3f6; border:1px solid #444c58; }
+            QMenu::item { padding:7px 24px; }
+            QMenu::item:selected { background:#3d4653; }
         """)
+        self.stack.setCurrentWidget(self.home_page)
+
+    def _create_settings_menu(self):
+        menu = QMenu(self)
+        add_series = menu.addAction("添加系列文件夹…")
+        add_series.triggered.connect(self.open_folder_dialog)
+        open_cbz_action = menu.addAction("直接打开 CBZ…")
+        open_cbz_action.triggered.connect(self.open_dialog)
+        open_images = menu.addAction("打开图片文件夹…")
+        open_images.triggered.connect(self.open_folder_dialog)
+        menu.addSeparator()
+        search_cover = menu.addAction("搜索系列封面…")
+        search_cover.triggered.connect(self._search_cover)
+        upload_cover = menu.addAction("上传系列封面…")
+        upload_cover.triggered.connect(self._upload_cover)
+        mode_menu = menu.addMenu("系列阅读模式")
+        continuous = mode_menu.addAction("连续阅读（自动进入下一本）")
+        independent = mode_menu.addAction("独立阅读（读完返回系列）")
+        continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
+        independent.triggered.connect(lambda: self._set_series_mode("independent"))
+        menu.addSeparator()
+        fit = menu.addAction("适应窗口")
+        fit.triggered.connect(self.fit_page)
+        fullscreen = menu.addAction("全屏 / 退出全屏")
+        fullscreen.triggered.connect(self.toggle_fullscreen)
+        menu.addSeparator()
+        update = menu.addAction("检查更新")
+        update.triggered.connect(lambda: self.check_update_button.click())
+        return menu
+
+    def _set_series_mode(self, mode: str):
+        if not self.series_root:
+            QMessageBox.information(self, "系列阅读模式", "请先进入一个系列。")
+            return
+        self.series_mode = mode
+        self._series_record()["mode"] = mode
+        self._save_library_data()
+        self.status.setText("阅读模式：" + ("连续阅读" if mode == "continuous" else "独立阅读"))
+
+    def _show_home(self):
+        self._stop_animation()
+        self.stack.setCurrentWidget(self.home_page)
+        self._refresh_recent()
+
+    def _clear_grid(self, layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.deleteLater()
+
+    def _series_cover_pixmap(self, folder: str, size: QSize = QSize(150, 205)):
+        record = self._library_data.get("series", {}).get(str(Path(folder).resolve()), {})
+        cover = record.get("cover") if isinstance(record, dict) else None
+        if cover and Path(cover).is_file():
+            pix = QPixmap(cover)
+            if not pix.isNull():
+                return pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        return self._volume_cover_pixmap(folder, size)
+
+    def _volume_cover_pixmap(self, archive_path: str, size: QSize = QSize(150, 205)):
+        try:
+            with zipfile.ZipFile(archive_path, "r") as archive:
+                names = [n for n in archive.namelist() if not n.endswith("/") and not n.startswith("__MACOSX/") and Path(n).suffix.lower() in IMAGE_EXTENSIONS]
+                if not names:
+                    return QPixmap()
+                names.sort(key=natural_key)
+                preferred = [n for n in names if Path(n).stem.casefold() in {"cover", "folder", "front", "000", "001", "1"}]
+                member = preferred[0] if preferred else names[0]
+                raw = archive.read(member)
+            pix = QPixmap()
+            pix.loadFromData(raw)
+            if pix.isNull():
+                return QPixmap()
+            return pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        except Exception:
+            return QPixmap()
+
+    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = ""):
+        card = QFrame()
+        card.setFixedWidth(174)
+        card.setStyleSheet("QFrame { background:#292e36; border:1px solid #39414c; border-radius:10px; } QFrame:hover { background:#343b46; border:1px solid #687587; }")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+        image = QLabel()
+        image.setFixedSize(152, 190)
+        image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        image.setStyleSheet("background:#191c21;border:0;border-radius:5px;")
+        if not cover.isNull():
+            image.setPixmap(cover)
+        else:
+            image.setText("ComicBox")
+            image.setStyleSheet("background:#191c21;color:#858d99;border:0;border-radius:5px;")
+        layout.addWidget(image, 0, Qt.AlignmentFlag.AlignHCenter)
+        name = QLabel(title)
+        name.setWordWrap(True)
+        name.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        name.setStyleSheet("font-size:13px;font-weight:600;border:0;background:transparent;")
+        name.setFixedHeight(38)
+        layout.addWidget(name)
+        if subtitle:
+            sub = QLabel(subtitle)
+            sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+            sub.setStyleSheet("font-size:11px;color:#929ba8;border:0;background:transparent;")
+            layout.addWidget(sub)
+        card.mousePressEvent = lambda event: callback() if event.button() == Qt.MouseButton.LeftButton else None
+        return card
+
+    def _refresh_recent(self):
+        self._clear_grid(self.home_grid)
+        folders = []
+        for path in self._recent:
+            p = Path(path)
+            if p.is_dir() and path not in folders:
+                folders.append(str(p.resolve()))
+        # Include every previously registered series from library.json, not only
+        # the last few paths opened in recent.txt.
+        for saved_path in self._library_data.get("series", {}):
+            saved = Path(saved_path)
+            if saved.is_dir() and str(saved.resolve()) not in folders:
+                folders.append(str(saved.resolve()))
+        self._recent = folders + [p for p in self._recent if Path(p).is_file()]
+        if not folders:
+            self.home_hint.setText("还没有系列。点击右上角「添加系列」选择包含 CBZ 的文件夹。")
+            return
+        self.home_hint.setText(f"已添加 {len(folders)} 个系列")
+        columns = max(1, min(6, self.width() // 210))
+        for index, folder in enumerate(folders):
+            name = Path(folder).name
+            cbz_count = sum(1 for p in Path(folder).glob("*.cbz") if p.is_file())
+            card = self._make_cover_card(name, self._series_cover_pixmap(folder),
+                                         lambda f=folder: self.open_folder(f), f"{cbz_count} 本漫画")
+            self.home_grid.addWidget(card, index // columns, index % columns)
+        self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)
+
+    def _show_series_page(self):
+        if not self.series_root:
+            return
+        self.series_title_label.setText(Path(self.series_root).name)
+        self._clear_grid(self.volume_grid)
+        files = [p for p in self.series_items if Path(p).is_file() and Path(p).suffix.lower() == ".cbz"]
+        columns = max(1, min(6, self.width() // 210))
+        for index, path in enumerate(files):
+            title = Path(path).stem
+            cover = self._volume_cover_pixmap(path)
+            card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), "CBZ")
+            self.volume_grid.addWidget(card, index // columns, index % columns)
+        child_dirs = sorted((p for p in Path(self.series_root).iterdir() if p.is_dir()), key=lambda p: natural_key(p.name))
+        offset = len(files)
+        for child_index, child in enumerate(child_dirs):
+            child_cbz = list(child.glob("*.cbz"))
+            child_card = self._make_cover_card(child.name, self._series_cover_pixmap(str(child)),
+                                               lambda f=str(child): self.open_folder(f),
+                                               f"{len(child_cbz)} 本漫画 · 子系列")
+            slot = offset + child_index
+            self.volume_grid.addWidget(child_card, slot // columns, slot % columns)
+        total = len(files) + len(child_dirs)
+        self.volume_grid.setRowStretch((total + columns - 1) // columns, 1)
+        self.stack.setCurrentWidget(self.series_page)
+
+    def _start_reading(self, path: str):
+        self.open_cbz(path)
+        if self.archive_path == path:
+            self.stack.setCurrentWidget(self.reader_page)
+
+    def _reader_volume_clicked(self, item):
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if path and Path(path).is_file():
+            self._start_reading(path)
+
+    def _update_reader_volume_list(self):
+        self.reader_volume_list.blockSignals(True)
+        self.reader_volume_list.clear()
+        current = str(Path(self.archive_path).resolve()) if self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz" else None
+        for path in self.series_items:
+            if Path(path).is_file() and Path(path).suffix.lower() == ".cbz":
+                item = QListWidgetItem(Path(path).stem)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                self.reader_volume_list.addItem(item)
+                if current and str(Path(path).resolve()) == current:
+                    self.reader_volume_list.setCurrentItem(item)
+        self.reader_volume_list.blockSignals(False)
+
+    def _save_series_order(self, *_):
+        if not self.series_root:
+            return
+        order = []
+        for index in range(self.reader_volume_list.count()):
+            path = self.reader_volume_list.item(index).data(Qt.ItemDataRole.UserRole)
+            if path and Path(path).is_file() and Path(path).suffix.lower() == ".cbz":
+                order.append(path)
+        if order:
+            self.series_items = order
+            self._series_record()["order"] = order
+            self._save_library_data()
+            self._show_series_page()
 
     def _build_navigation_shortcuts(self):
         # ApplicationShortcut takes priority over the thumbnail scrollbar's arrow-key handling.
@@ -264,26 +522,6 @@ class ComicReader(QMainWindow):
         if not self.series_root:
             return {}
         return self._library_data.setdefault("series", {}).setdefault(self.series_root, {})
-
-    def _change_series_mode(self, _index):
-        if not self.series_root:
-            return
-        self.series_mode = self.mode_combo.currentData()
-        self._series_record()["mode"] = self.series_mode
-        self._save_library_data()
-
-    def _save_series_order(self, *_):
-        if not self.series_root:
-            return
-        order = []
-        for i in range(self.recent_list.count()):
-            item = self.recent_list.item(i)
-            path = item.data(Qt.ItemDataRole.UserRole)
-            if path and Path(path).is_file() and Path(path).suffix.lower() == ".cbz":
-                order.append(path)
-        if order:
-            self._series_record()["order"] = order
-            self._save_library_data()
 
     def _search_cover(self):
         if not self.series_root:
@@ -390,9 +628,8 @@ class ComicReader(QMainWindow):
                 self._series_record()["cover_source"] = "online"
                 self._series_record()["cover_credit"] = title
                 self._save_library_data()
-                self.cover_preview.setPixmap(pixmap.scaled(
-                    self.cover_preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation))
+                self._refresh_recent()
+                self._show_series_page()
                 dialog.accept()
             except Exception as exc:
                 QMessageBox.warning(dialog, "封面下载失败", str(exc))
@@ -420,18 +657,15 @@ class ComicReader(QMainWindow):
             self._series_record()["cover"] = str(target)
             self._series_record()["cover_source"] = "upload"
             self._save_library_data()
-            pix = QPixmap(str(target)).scaled(self.cover_preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            self.cover_preview.setPixmap(pix)
+            self._refresh_recent()
+            self._show_series_page()
         except Exception as exc:
             QMessageBox.warning(self, "封面导入失败", str(exc))
 
     def _show_series_cover(self):
-        cover = self._series_record().get("cover") if self.series_root else None
-        if cover and Path(cover).exists():
-            self.cover_preview.setPixmap(QPixmap(cover).scaled(self.cover_preview.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        else:
-            self.cover_preview.setText("系列封面")
-            self.cover_preview.setPixmap(QPixmap())
+        # Series covers are rendered on the home cards; volume covers are rendered
+        # from each CBZ's own cover/first image on the series page.
+        self._refresh_recent()
 
     def _load_recent(self):
         try:
@@ -441,14 +675,8 @@ class ComicReader(QMainWindow):
             self._recent = []
 
     def _save_recent(self):
-        self._settings_path.write_text("\n".join(self._recent[:30]), encoding="utf-8")
+        self._settings_path.write_text("\n".join(self._recent), encoding="utf-8")
 
-    def _refresh_recent(self):
-        self.recent_list.clear()
-        for path in self._recent:
-            item = QListWidgetItem(path)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            self.recent_list.addItem(item)
 
     def open_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "打开 CBZ 漫画", "", "CBZ 漫画 (*.cbz);;所有文件 (*.*)")
@@ -463,17 +691,21 @@ class ComicReader(QMainWindow):
             self.open_cbz(path)
 
     def open_folder_dialog(self):
-        folder = QFileDialog.getExistingDirectory(self, "选择漫画图片文件夹", "")
+        folder = QFileDialog.getExistingDirectory(self, "添加漫画系列文件夹", "")
         if folder:
-            self.open_folder(folder)
+            folder = str(Path(folder).resolve())
+            self._recent = [folder] + [p for p in self._recent if p != folder]
+            self._save_recent()
+            self._refresh_recent()
+            self.status.setText(f"已添加系列：{Path(folder).name}")
 
     def open_folder(self, folder: str):
         folder_path = Path(folder)
         try:
             if not folder_path.is_dir():
                 raise ValueError("所选路径不是文件夹。")
-            cbz_files = [str(p) for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() == ".cbz"]
-            child_dirs = [str(p) for p in folder_path.iterdir() if p.is_dir()]
+            cbz_files = [str(p.resolve()) for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() == ".cbz"]
+            child_dirs = [str(p.resolve()) for p in folder_path.iterdir() if p.is_dir()]
             images = [str(p) for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
             if not cbz_files and not child_dirs and images:
                 self._open_image_folder(folder_path)
@@ -496,26 +728,14 @@ class ComicReader(QMainWindow):
             mode = "continuous" if same_series and consecutive else "independent"
             record["mode"] = mode
         self.series_mode = mode
-        self.mode_combo.blockSignals(True)
-        self.mode_combo.setCurrentIndex(0 if mode == "continuous" else 1)
-        self.mode_combo.blockSignals(False)
-        order = record.get("order", [])
         cbz_files.sort(key=lambda x: natural_key(Path(x).name))
+        order = record.get("order", [])
         if order:
             rank = {p: i for i, p in enumerate(order)}
             cbz_files.sort(key=lambda x: (0, rank[x]) if x in rank else (1, natural_key(Path(x).name)))
         self.series_items = cbz_files
-        self.recent_list.clear()
-        for path in cbz_files:
-            item = QListWidgetItem("📖 " + Path(path).name)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            self.recent_list.addItem(item)
-        for child in sorted(child_dirs, key=lambda x: natural_key(Path(x).name)):
-            item = QListWidgetItem("📁 " + Path(child).name + "  (子系列)")
-            item.setData(Qt.ItemDataRole.UserRole, child)
-            self.recent_list.addItem(item)
-        self._show_series_cover()
-        self._recent = [str(folder_path)] + [p for p in self._recent if p != str(folder_path)]
+        self._show_series_page()
+        self._recent = [str(folder_path.resolve())] + [p for p in self._recent if p != str(folder_path.resolve())]
         self._save_recent()
         self.status.setText(f"系列：{folder_path.name}    {len(cbz_files)} 本 CBZ / {len(child_dirs)} 个子系列")
 
@@ -528,6 +748,9 @@ class ComicReader(QMainWindow):
         self._load_pages(str(folder_path), pages)
 
     def open_cbz(self, path: str):
+        if self.series_root and Path(path).resolve().parent != Path(self.series_root).resolve():
+            self.series_root = None
+            self.series_items = []
         try:
             with zipfile.ZipFile(path, "r") as archive:
                 pages = sorted([name for name in archive.namelist()
@@ -550,6 +773,9 @@ class ComicReader(QMainWindow):
         self._thumb_pending.clear()
         self._page_pending.clear()
         self._rebuild_thumbnail_strip()
+        self.reader_title_label.setText(Path(path).stem)
+        self._update_reader_volume_list()
+        self.stack.setCurrentWidget(self.reader_page)
         self._recent = [path] + [p for p in self._recent if p != path]
         self._save_recent()
         if not self.series_root:
@@ -566,6 +792,9 @@ class ComicReader(QMainWindow):
         self._thumb_pending.clear()
         self._page_pending.clear()
         self._rebuild_thumbnail_strip()
+        self.reader_title_label.setText(Path(archive_path).name)
+        self.reader_volume_list.clear()
+        self.stack.setCurrentWidget(self.reader_page)
         self._show_page()
 
     def _thumb_cache_path(self, index: int) -> str:
@@ -810,8 +1039,7 @@ class ComicReader(QMainWindow):
         elif self.pages and self.archive_path and Path(self.archive_path).suffix.lower() == ".cbz" and self.series_root and self.series_mode == "continuous":
             try:
                 current = str(Path(self.archive_path).resolve())
-                ordered = [self.recent_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.recent_list.count())]
-                ordered = [p for p in ordered if p and Path(p).is_file() and Path(p).suffix.lower() == ".cbz"]
+                ordered = [p for p in self.series_items if Path(p).is_file() and Path(p).suffix.lower() == ".cbz"]
                 if current in ordered and ordered.index(current) + 1 < len(ordered):
                     self.open_cbz(ordered[ordered.index(current) + 1])
             except Exception as exc:

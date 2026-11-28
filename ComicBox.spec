@@ -3,7 +3,7 @@ a = Analysis(
     ['run.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets/comicbox.png', 'assets')],
+    datas=[('assets/comicbox.png', 'assets'), ('assets/comicbox.ico', 'assets')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

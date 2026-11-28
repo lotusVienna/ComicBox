@@ -88,6 +88,111 @@ class ImageWorker(QRunnable):
             self.signals.finished.emit(self.index, self.archive_path, self.mode, None, None, str(exc))
 
 
+class LibraryScanSignals(QObject):
+    scanned = Signal(int, object)
+    cover_ready = Signal(int, str, object)
+    finished = Signal(int)
+
+
+class LibraryScanWorker(QRunnable):
+    """Scan library roots and extract first covers without blocking the GUI."""
+    def __init__(self, generation: int, roots: list[str], browse_mode: str, series_data: dict, cache_root: str):
+        super().__init__()
+        self.generation = generation
+        self.roots = roots
+        self.browse_mode = browse_mode
+        self.series_data = series_data if isinstance(series_data, dict) else {}
+        self.cache_root = Path(cache_root)
+        self.signals = LibraryScanSignals()
+
+    @staticmethod
+    def _cover_member(archive: zipfile.ZipFile):
+        names = [n for n in archive.namelist() if not n.endswith('/') and not n.startswith('__MACOSX/') and Path(n).suffix.lower() in IMAGE_EXTENSIONS]
+        if not names:
+            return None
+        names.sort(key=natural_key)
+        preferred = [n for n in names if Path(n).stem.casefold() in {'cover', 'folder', 'front', '000', '001', '1'}]
+        return preferred[0] if preferred else names[0]
+
+    def _cover(self, folder: str, cbz_files: list[str]):
+        record = self.series_data.get(str(Path(folder).resolve()), {})
+        saved = record.get('cover') if isinstance(record, dict) else None
+        if saved and Path(saved).is_file():
+            try:
+                return Path(saved).read_bytes()
+            except OSError:
+                pass
+        if not cbz_files:
+            return None
+        archive_path = cbz_files[0]
+        try:
+            stat = os.stat(archive_path)
+            key = hashlib.sha256(f'{archive_path}|{stat.st_mtime_ns}|{stat.st_size}'.encode('utf-8')).hexdigest()
+            cache_file = self.cache_root / 'covers' / f'{key}.jpg'
+            if cache_file.is_file():
+                return cache_file.read_bytes()
+            with zipfile.ZipFile(archive_path, 'r') as archive:
+                member = self._cover_member(archive)
+                if not member:
+                    return None
+                raw = archive.read(member)
+            with Image.open(io.BytesIO(raw)) as source:
+                source.seek(0)
+                image = ImageOps.exif_transpose(source.copy()).convert('RGB')
+                image.thumbnail((300, 380), Image.Resampling.LANCZOS)
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                image.save(cache_file, 'JPEG', quality=82, optimize=True)
+                return cache_file.read_bytes()
+        except Exception:
+            return None
+
+    @Slot()
+    def run(self):
+        try:
+            result_roots = []
+            entries = {}
+            total_cbz = 0
+            for root in self.roots:
+                root_path = Path(root)
+                if not root_path.is_dir():
+                    continue
+                cbz_by_dir: dict[str, list[str]] = {}
+                dirs_by_parent: dict[str, list[str]] = {}
+                for current, dirs, files in os.walk(root_path):
+                    dirs[:] = sorted([d for d in dirs if not d.startswith('.')], key=natural_key)
+                    current_path = str(Path(current).resolve())
+                    dirs_by_parent[current_path] = [str((Path(current) / d).resolve()) for d in dirs]
+                    cbzs = sorted([str((Path(current) / name).resolve()) for name in files if name.lower().endswith('.cbz')], key=lambda v: natural_key(Path(v).name))
+                    if cbzs:
+                        cbz_by_dir[current_path] = cbzs
+                total_cbz += sum(len(v) for v in cbz_by_dir.values())
+                if self.browse_mode == 'B':
+                    for folder, cbzs in cbz_by_dir.items():
+                        entries[folder] = {'folder': folder, 'own_files': cbzs, 'child_count': 0}
+                elif cbz_by_dir:
+                    # Root is the single entry in A/C mode. Count immediate child folders
+                    # that contain comics anywhere below them, using the one-pass index.
+                    root_key = str(root_path.resolve())
+                    child_count = 0
+                    for child in dirs_by_parent.get(root_key, []):
+                        if any(path == child or path.startswith(child + os.sep) for path in cbz_by_dir):
+                            child_count += 1
+                    entries[root_key] = {'folder': root_key, 'own_files': cbz_by_dir.get(root_key, []), 'child_count': child_count}
+                    result_roots.append(root_key)
+                if self.browse_mode == 'B':
+                    result_roots.append(str(root_path.resolve()))
+            # Paint the library cards first; fetch each cover afterwards in the worker.
+            self.signals.scanned.emit(self.generation, {'roots': result_roots, 'entries': entries, 'total_cbz': total_cbz})
+            for folder, item in entries.items():
+                raw = self._cover(folder, item['own_files'])
+                if raw:
+                    self.signals.cover_ready.emit(self.generation, folder, raw)
+            self.signals.finished.emit(self.generation)
+        except Exception as exc:
+            self.signals.scanned.emit(self.generation, {'error': str(exc), 'roots': [], 'entries': {}, 'total_cbz': 0})
+            self.signals.finished.emit(self.generation)
+
+
 class DoubleClickPageLabel(QLabel):
     def __init__(self, owner):
         super().__init__()
@@ -170,13 +275,18 @@ class ComicReader(QMainWindow):
         self._settings_path.parent.mkdir(parents=True, exist_ok=True)
         self._pool = QThreadPool.globalInstance()
         self._pool.setMaxThreadCount(max(2, min(4, os.cpu_count() or 2)))
+        self._library_scan_generation = 0
+        self._library_scan_running = False
+        self._library_scan_worker = None
+        self._library_cards = {}
         self._load_recent()
         self._build_ui()
         if self._standalone_mode:
             self._configure_standalone_reader()
         else:
             self._build_navigation_shortcuts()
-            self._refresh_recent()
+            self.home_hint.setText("正在加载漫画库…")
+            QTimer.singleShot(0, self._refresh_recent)
 
     def _build_ui(self):
         """Build a simple three-level UI: library -> series -> reader."""
@@ -559,6 +669,7 @@ class ComicReader(QMainWindow):
         else:
             image.setText("ComicBox")
             image.setStyleSheet("background:#191c21;color:#858d99;border:0;border-radius:5px;")
+        card._cover_label = image
         layout.addWidget(image, 0, Qt.AlignmentFlag.AlignHCenter)
         name = QLabel(title)
         name.setWordWrap(True)
@@ -675,14 +786,15 @@ class ComicReader(QMainWindow):
         return found
 
     def _refresh_recent(self):
-        self._clear_grid(self.home_grid)
+        if self._standalone_mode:
+            return
+        self._recent = [v for v in self._recent if Path(v).is_file()]
         roots = []
         for value in self._library_data.get("roots", []):
             path = Path(value)
             if path.is_dir() and str(path.resolve()) not in roots:
                 roots.append(str(path.resolve()))
         if not roots:
-            # Migration fallback for older profiles that stored only recent folders.
             for value in self._recent:
                 path = Path(value)
                 if path.is_dir() and str(path.resolve()) not in roots:
@@ -693,54 +805,94 @@ class ComicReader(QMainWindow):
         if self.browse_mode == "C":
             manual = self._library_data.get("manual_root")
             roots = [str(Path(manual).resolve())] if manual and Path(manual).is_dir() else []
-        self._recent = [v for v in self._recent if Path(v).is_file()]
-        records: dict[str, Path] = {}
-        if self.browse_mode == "B":
-            for root in roots:
-                for folder in self._scan_series_directories(root):
-                    records[str(folder)] = folder
-        else:
-            for root in roots:
-                path = Path(root).resolve()
-                if self._has_comics_recursive(path):
-                    records[str(path)] = path
-        folders = sorted(records.values(), key=lambda p: (natural_key(p.name), natural_key(str(p))))
-        if self.browse_mode == "B":
-            total_cbz = sum(len(self._direct_cbz(folder)) for folder in folders)
-        else:
-            seen_cbz = set()
-            for root in roots:
-                for current, dirs, files in os.walk(root):
-                    dirs[:] = [d for d in dirs if not d.startswith(".")]
-                    seen_cbz.update(str((Path(current) / name).resolve()) for name in files if name.lower().endswith(".cbz"))
-            total_cbz = len(seen_cbz)
-        self.home_hint.setText(f"{len(folders)} 个入口 · {total_cbz} 本漫画")
+        self._clear_grid(self.home_grid)
+        self.home_hint.setText("正在后台扫描漫画目录…")
         self.library_path_label.setText("漫画库目录")
         self.library_root_list.clear()
         for root in roots:
             item = QListWidgetItem(Path(root).name or root)
             item.setToolTip(root)
             item.setData(Qt.ItemDataRole.UserRole, root)
-            if self.browse_mode == "B" and not self._direct_cbz(root):
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
-                item.setToolTip(root + "\n纯漫画模式下，此目录没有直接包含 CBZ")
             self.library_root_list.addItem(item)
+        if self._library_scan_running:
+            # Let the current worker finish; a new generation will be scheduled after it.
+            self._library_scan_generation += 1
+            return
+        self._start_library_scan(roots)
+
+    def _start_library_scan(self, roots: list[str]):
+        self._library_scan_generation += 1
+        generation = self._library_scan_generation
+        self._library_scan_running = True
+        worker = LibraryScanWorker(
+            generation, roots, self.browse_mode,
+            self._library_data.get("series", {}), str(self._cache_root),
+        )
+        worker.signals.scanned.connect(self._library_scan_finished)
+        worker.signals.cover_ready.connect(self._library_cover_ready)
+        worker.signals.finished.connect(self._library_scan_done)
+        self._library_scan_worker = worker
+        self._pool.start(worker)
+
+    @Slot(int)
+    def _library_scan_done(self, generation: int):
+        if generation == self._library_scan_generation:
+            self._library_scan_running = False
+            self._library_scan_worker = None
+
+    @Slot(int, str, object)
+    def _library_cover_ready(self, generation: int, folder: str, raw: object):
+        if generation != self._library_scan_generation:
+            return
+        card = self._library_cards.get(folder)
+        if card is None or not raw:
+            return
+        image = QImage()
+        if image.loadFromData(raw):
+            pixmap = QPixmap.fromImage(image).scaled(QSize(150, 190), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            card._cover_label.setPixmap(pixmap)
+            card._cover_label.setText("")
+
+    @Slot(int, object)
+    def _library_scan_finished(self, generation: int, result: object):
+        if generation != self._library_scan_generation:
+            self._library_scan_running = False
+            self._library_scan_worker = None
+            # A refresh/settings change arrived while scanning; start with current settings.
+            roots = []
+            for value in self._library_data.get("roots", []):
+                path = Path(value)
+                if path.is_dir() and str(path.resolve()) not in roots:
+                    roots.append(str(path.resolve()))
+            if self.browse_mode == "C":
+                manual = self._library_data.get("manual_root")
+                roots = [str(Path(manual).resolve())] if manual and Path(manual).is_dir() else []
+            self._start_library_scan(roots)
+            return
+        if not isinstance(result, dict) or result.get("error"):
+            self.home_hint.setText("漫画库扫描失败：" + str(result.get("error", "未知错误")))
+            return
+        entries = result.get("entries", {})
+        total_cbz = int(result.get("total_cbz", 0))
+        folders = sorted(entries.values(), key=lambda item: (natural_key(Path(item['folder']).name), natural_key(item['folder'])))
+        self._library_cards = {}
+        self.home_hint.setText(f"{len(folders)} 个入口 · {total_cbz} 本漫画")
         if not folders:
             self.home_hint.setText("没有找到漫画 · 添加一个漫画目录，自动扫描其中的 CBZ")
             return
         columns = max(1, min(5, max(1, self.home_scroll.viewport().width()) // 270))
-        for index, folder in enumerate(folders):
-            own_files = self._direct_cbz(folder)
-            author = self._library_data.get("series", {}).get(str(folder), {}).get("author", "")
+        for index, item in enumerate(folders):
+            folder = item['folder']
+            own_files = item.get('own_files', [])
+            author = self._library_data.get("series", {}).get(str(Path(folder).resolve()), {}).get("author", "")
             author_line = f"\n作者：{author}" if author else ""
             if self.browse_mode == "B":
                 subtitle = f"{len(own_files)} 本漫画{author_line}\n📁 {folder}"
             else:
-                child_count = sum(1 for child in folder.iterdir()
-                                  if child.is_dir() and not child.name.startswith(".") and self._has_comics_recursive(child))
-                subtitle = f"{len(own_files)} 本漫画 · {child_count} 个子目录{author_line}\n📁 {folder}"
-            card = self._make_cover_card(folder.name, self._series_cover_pixmap(str(folder)),
-                                         lambda f=str(folder): self.open_folder(f), subtitle, context_target=str(folder))
+                subtitle = f"{len(own_files)} 本漫画 · {item.get('child_count', 0)} 个子目录{author_line}\n📁 {folder}"
+            card = self._make_cover_card(Path(folder).name, QPixmap(),
+                                         lambda f=folder: self.open_folder(f), subtitle, context_target=folder)
+            self._library_cards[folder] = card
             self.home_grid.addWidget(card, index // columns, index % columns)
         self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)
 

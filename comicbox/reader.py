@@ -1784,6 +1784,12 @@ class ComicReader(QMainWindow):
         return found
 
     def _startup_library_load(self):
+        """Load the persisted library snapshot without touching NAS on normal startup.
+
+        A full directory walk is deliberately limited to first-time library setup and
+        explicit user refresh/add-root actions. This keeps startup fast and avoids
+        repeatedly waking a NAS just to redraw an already indexed library.
+        """
         if self._standalone_mode:
             return
         if self._index_corrupt:
@@ -1792,10 +1798,9 @@ class ComicReader(QMainWindow):
             return
         if self._directory_index:
             self._render_cached_library()
-            # Compare directory metadata in the background; cached entries remain visible.
-            self._refresh_recent()
-        else:
-            self._refresh_recent()
+            self.work_status.setText("● 已加载本地索引 · 启动时未扫描 NAS")
+            return
+        self._refresh_recent()
 
     def _render_cached_library(self):
         roots = [os.path.normpath(os.path.abspath(v)) for v in self._library_data.get("roots", [])]
@@ -1814,21 +1819,33 @@ class ComicReader(QMainWindow):
                         entries[folder] = {"folder": folder, "own_files": record.get("own_files", []), "child_count": 0}
             elif item.get("has_comics"):
                 entries[key] = {"folder": key, "own_files": item.get("own_files", []), "child_count": item.get("child_count", 0)}
-        recent = []
         total = 0
         for folder, record in self._directory_index.items():
             if not any(folder == root or folder.startswith(root + os.sep) for root in roots):
                 continue
-            files = record.get("own_files", [])
-            total += len(files)
-            for path in files:
-                try:
-                    recent.append((os.path.getmtime(path), path))
-                except OSError:
-                    # Keep stale paths visible until the background comparison confirms removal.
-                    recent.append((0, path))
+            total += len(record.get("own_files", []))
+        # Recent ordering is persisted after a successful scan. Do not stat NAS files
+        # here: cached startup must remain an offline/local-index operation.
+        recent_paths = self._library_data.get("recent_cbz", [])
+        if not isinstance(recent_paths, list):
+            recent_paths = []
+        known_paths = {
+            os.path.normcase(os.path.abspath(path))
+            for record in self._directory_index.values()
+            for path in record.get("own_files", [])
+        }
+        recent_paths = [path for path in recent_paths
+                        if os.path.normcase(os.path.abspath(path)) in known_paths]
+        if not recent_paths:
+            # Backward compatibility with older indexes: stable path ordering is
+            # preferable to touching every NAS file during startup.
+            recent_paths = sorted(
+                (path for record in self._directory_index.values()
+                 for path in record.get("own_files", [])),
+                key=lambda value: natural_key(Path(value).name), reverse=True
+            )[:30]
         result = {"roots": roots, "entries": entries, "total_cbz": total,
-                  "recent_cbz": [p for _, p in sorted(recent, reverse=True)[:30]],
+                  "recent_cbz": recent_paths[:30],
                   "directory_index": self._directory_index, "cached": True}
         self._library_scan_finished(self._library_scan_generation, result)
         self.work_status.setText("● 已加载本地索引，正在检查变化…")
@@ -1978,6 +1995,9 @@ class ComicReader(QMainWindow):
         self.recent_cbz_list.clear()
         if hasattr(self, "series_recent_cbz_list"):
             self.series_recent_cbz_list.clear()
+        # Persist recent ordering alongside the directory snapshot so next launch
+        # can render the sidebar without stat/open calls against the NAS.
+        self._library_data["recent_cbz"] = list(result.get("recent_cbz", []))[:30]
         for path in result.get("recent_cbz", []):
             for target_list in (self.recent_cbz_list, getattr(self, "series_recent_cbz_list", None)):
                 if target_list is None:
@@ -1991,7 +2011,10 @@ class ComicReader(QMainWindow):
             if root not in scanned_roots:
                 scanned_roots.append(root)
         self._save_library_data()
-        self.work_status.setText(f"● 扫描完成：{total_cbz} 本漫画")
+        if result.get("cached"):
+            self.work_status.setText(f"● 已加载本地索引：{total_cbz} 本漫画 · 未访问 NAS")
+        else:
+            self.work_status.setText(f"● 扫描完成：{total_cbz} 本漫画")
         folders = sorted(entries.values(), key=lambda item: (natural_key(Path(item['folder']).name), natural_key(item['folder'])))
         # Critical: remove every old card/layout item before reconstructing from the cached index.
         self._clear_grid(self.home_grid)

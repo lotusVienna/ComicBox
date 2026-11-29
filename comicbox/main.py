@@ -6,6 +6,8 @@ from pathlib import Path
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from .single_instance import SingleInstanceGuard
+
 from .reader import ComicReader
 from .updater import find_update, download_and_install
 
@@ -19,12 +21,26 @@ def resource_path(relative_path: str) -> str:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ComicBox")
+    guard = SingleInstanceGuard()
+    if not guard.is_primary:
+        return 0
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
 
     archive_arg = next((arg for arg in sys.argv[1:] if arg.lower().endswith((".cbz", ".cbx")) and Path(arg).is_file()), None)
     window = ComicReader(standalone_path=archive_arg)
     window.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
     window.show()
+
+    def activate_existing_window():
+        if window.isMinimized():
+            window.showNormal()
+        else:
+            window.show()
+        window.raise_()
+        window.activateWindow()
+
+    guard.on_activate = activate_existing_window
+    app.aboutToQuit.connect(guard.close)
 
     def check_updates():
         try:

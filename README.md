@@ -139,3 +139,13 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 - Added home/series cover presentation ratios: 3:5 portrait, 2:3 portrait, and 1:1 square.
 - Added regression checks for derived display_name and SQLite metadata search.
 - Automated tests pass in the development environment; Windows GUI responsiveness, real NAS performance, and full library search coverage still require target-machine testing.
+
+
+## v0.3.17 启动索引行为
+
+- 正常启动时优先从 `%APPDATA%\ComicBox\directory_index.json` 和 `library.json` 读取本地目录快照。
+- 存在有效索引时，不自动遍历 NAS，也不逐个 stat 漫画文件；最近添加顺序从本地 `library.json` 快照恢复。
+- 没有索引时首次添加/启动漫画库会建立完整索引。
+- 用户点击“刷新”或添加漫画目录时，才执行目录扫描并更新索引。
+- NAS 离线时保留本地快照；扫描失败不会覆盖上一次成功的索引。
+- 切换 A/B/C 或卡片显示模式只重绘界面，不触发扫描。

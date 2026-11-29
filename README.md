@@ -90,3 +90,13 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 ## v0.3.8 — Installer registry fix
 - 修复 CBX 文件关联注册项误放在 `[Run]` 区段导致 Inno Setup 编译失败的问题。
 - 将 CBX 注册表项移入 `[Registry]` 区段，启动程序项保留在 `[Run]`。
+
+## v0.3.9 — CBX metadata and catalog integration
+- Added a CBX metadata editor for Title, Series, CustomName, Number, Summary, Writer, Source, Date, LanguageISO, AgeRating, BlackAndWhite, reading direction, Characters, Genre, Tags, and Web.
+- Format and PageCount are displayed as automatically detected/read-only values.
+- Metadata edits rewrite only `manifest.json` into a temporary archive, validate it, and replace the original with a rollback backup retained until validation succeeds.
+- Added a SQLite sidecar catalog keyed by absolute path, file size, and nanosecond mtime. It stores manifest metadata, page index, and reading progress.
+- CBX reader startup can reuse a matching SQLite page index; stale entries fall back to reading the archive.
+- CBX cards now display their actual file type instead of hard-coded `CBZ`; directory status labels use the neutral “本漫画” count.
+- SQLite failures are non-fatal to reading; existing JSON reading-progress storage remains the fallback.
+- NAS disconnect/reconnect, Windows GUI interaction, installer build, and filesystem-specific atomic rename behavior still require target-machine verification.

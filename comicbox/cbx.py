@@ -154,3 +154,46 @@ def convert_cbz_to_cbx(source: str | os.PathLike, replace_source: bool = True,
     finally:
         temp.unlink(missing_ok=True)
         # A backup is intentionally retained if rollback itself could not complete.
+
+
+def read_cbx(path: str | os.PathLike) -> tuple[dict, dict]:
+    """Read and validate CBX metadata/index."""
+    validate_cbx(path, check_crc=False)
+    with zipfile.ZipFile(path, "r") as archive:
+        manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+        index = json.loads(archive.read("index.json").decode("utf-8"))
+    return manifest, index
+
+
+def update_cbx_metadata(path: str | os.PathLike, metadata: dict) -> dict:
+    """Rewrite only manifest.json via a validated sibling archive and rollback backup."""
+    path = Path(path)
+    allowed = {"title", "series", "custom_name", "number", "summary", "writer", "source",
+               "date", "language_iso", "age_rating", "black_and_white",
+               "reading_direction", "characters", "genres", "tags", "web"}
+    manifest, _ = read_cbx(path)
+    for key, value in metadata.items():
+        if key in allowed:
+            manifest[key] = value
+    manifest["updated_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat()
+    temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    backup = path.with_name(f".{path.name}.{uuid.uuid4().hex}.bak")
+    try:
+        with zipfile.ZipFile(path, "r") as src, zipfile.ZipFile(temp, "w", allowZip64=True) as dst:
+            for info in src.infolist():
+                raw = (json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")
+                       if info.filename == "manifest.json" else src.read(info.filename))
+                dst.writestr(info, raw)
+        validate_cbx(temp, check_crc=True)
+        os.replace(path, backup)
+        try:
+            os.replace(temp, path)
+            validate_cbx(path, check_crc=False)
+        except Exception:
+            path.unlink(missing_ok=True)
+            os.replace(backup, path)
+            raise
+        backup.unlink(missing_ok=True)
+        return manifest
+    finally:
+        temp.unlink(missing_ok=True)

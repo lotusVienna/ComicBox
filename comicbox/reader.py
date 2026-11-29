@@ -15,7 +15,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from .version import VERSION
-from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx
+from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata
+from .catalog import ComicCatalog
 from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
     QKeyCombination, Signal, Slot,
@@ -170,14 +171,26 @@ class ArchiveOpenSignals(QObject):
 
 class ArchiveOpenWorker(QRunnable):
     """Read CBZ central directory off the GUI thread for fast Explorer launch."""
-    def __init__(self, path: str):
+    def __init__(self, path: str, catalog_path: str | None = None):
         super().__init__()
         self.path = path
+        self.catalog_path = catalog_path
         self.signals = ArchiveOpenSignals()
 
     @Slot()
     def run(self):
         try:
+            if self.path.lower().endswith(".cbx") and self.catalog_path:
+                try:
+                    cached = ComicCatalog(self.catalog_path).get(self.path)
+                    cached_pages = cached.get("page_index", {}).get("pages", []) if cached else []
+                    if cached_pages:
+                        pages = [item["path"] for item in cached_pages]
+                        if pages:
+                            self.signals.finished.emit(self.path, pages, "")
+                            return
+                except Exception:
+                    pass
             with zipfile.ZipFile(self.path, "r") as archive:
                 names = archive.namelist()
                 is_cbx = "manifest.json" in names and "index.json" in names
@@ -627,6 +640,7 @@ class ComicReader(QMainWindow):
         self._shortcut_actions: dict[str, QAction] = {}
         self._library_data_path = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "library.json"
         self._library_data_path.parent.mkdir(parents=True, exist_ok=True)
+        self._catalog = ComicCatalog(self._library_data_path.parent / "comic_catalog.sqlite3")
         self._library_data = self._load_library_data()
         self.browse_mode = str(self._library_data.get("browse_mode", "A"))
         if self.browse_mode not in {"A", "B", "C"}:
@@ -941,7 +955,7 @@ class ComicReader(QMainWindow):
         self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.page_label = DoubleClickPageLabel(self)
-        self.page_label.setText("选择一本 CBZ 开始阅读")
+        self.page_label.setText("选择一本漫画开始阅读")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.page_label.setMinimumSize(220, 220)
         self.page_label.setStyleSheet("background:#15171b;color:#aeb4bf;")
@@ -1024,7 +1038,7 @@ class ComicReader(QMainWindow):
         menu = QMenu(self)
         add_series = menu.addAction("添加系列文件夹…")
         add_series.triggered.connect(self.open_folder_dialog)
-        open_cbz_action = menu.addAction("直接打开 CBZ…")
+        open_cbz_action = menu.addAction("直接打开漫画…")
         open_cbz_action.triggered.connect(self.open_dialog)
         open_images = menu.addAction("打开图片文件夹…")
         open_images.triggered.connect(self.open_folder_dialog)
@@ -1039,7 +1053,7 @@ class ComicReader(QMainWindow):
         upload_cover.triggered.connect(self._upload_cover)
         browse_menu = menu.addMenu("漫画库目录模式")
         browse_a = browse_menu.addAction("模式 A：完整目录层级")
-        browse_b = browse_menu.addAction("模式 B：纯漫画入口（只显示含 CBZ 的文件夹）")
+        browse_b = browse_menu.addAction("模式 B：纯漫画入口（只显示含漫画文件的文件夹）")
         browse_c = browse_menu.addAction("模式 C：手动选择入口目录")
         browse_a.triggered.connect(lambda: self._set_browse_mode("A"))
         browse_b.triggered.connect(lambda: self._set_browse_mode("B"))
@@ -1250,21 +1264,106 @@ class ComicReader(QMainWindow):
         return card
 
     def _entry_context_menu(self, target: str, global_pos):
-        """Context actions for a library folder or a CBZ volume entry."""
+        """Context actions for a library folder or a CBZ/CBX volume entry."""
         path = Path(target).resolve()
         folder = str(path if path.is_dir() else path.parent)
-        author_target = str(path) if path.is_file() and is_comic_archive(path) else folder
         menu = QMenu(self)
         search = menu.addAction("搜索封面…")
         upload = menu.addAction("手动上传封面…")
-        author = menu.addAction("填写作者信息…")
+        if path.is_file() and path.suffix.lower() == ".cbx":
+            metadata = menu.addAction("编辑漫画信息…")
+        elif path.is_file() and path.suffix.lower() == ".cbz":
+            metadata = menu.addAction("填写作者信息…")
+        else:
+            metadata = menu.addAction("填写作者信息…")
         chosen = menu.exec(global_pos)
         if chosen is search:
             self._search_cover(folder)
         elif chosen is upload:
             self._upload_cover(folder)
-        elif chosen is author:
-            self._edit_author(author_target)
+        elif chosen is metadata:
+            if path.is_file() and path.suffix.lower() == ".cbx":
+                self._edit_cbx_metadata(str(path))
+            else:
+                self._edit_author(str(path) if path.is_file() else folder)
+
+    def _edit_cbx_metadata(self, archive_path: str):
+        """Edit the user's CBX metadata schema and refresh the SQLite sidecar."""
+        path = Path(archive_path)
+        try:
+            manifest, index = read_cbx(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "CBX 元数据", f"无法读取 CBX：\n{exc}")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"编辑漫画信息 - {path.name}")
+        dialog.resize(560, 680)
+        form = QFormLayout(dialog)
+        fields = {}
+        definitions = [
+            ("title", "Title / 漫画名称", "text"),
+            ("series", "Series / 系列名称", "text"),
+            ("custom_name", "CustomName / 自定义名称", "text"),
+            ("number", "Number / 卷号或章节号", "text"),
+            ("summary", "Summary / 简介", "text"),
+            ("writer", "Writer / 原作者或编剧", "text"),
+            ("source", "Source / 来源", "text"),
+            ("date", "Date / 日期（YYYY-MM-DD）", "text"),
+            ("language_iso", "LanguageISO / 语言", "combo"),
+            ("age_rating", "AgeRating / 年龄评级", "text"),
+            ("black_and_white", "BlackAndWhite / 黑白", "combo_bool"),
+            ("reading_direction", "Manga / 阅读方向", "combo_direction"),
+            ("characters", "Characters / 角色（逗号分隔）", "list"),
+            ("genres", "Genre / 类型（逗号分隔）", "list"),
+            ("tags", "Tags / 标签（逗号分隔）", "list"),
+            ("web", "Web / 作品网址", "text"),
+        ]
+        for key, label, kind in definitions:
+            if kind == "text":
+                widget = QLineEdit(str(manifest.get(key, "") or ""))
+            elif kind == "list":
+                widget = QLineEdit(", ".join(manifest.get(key, []) or []))
+            elif kind == "combo":
+                widget = QComboBox(); widget.addItems(["", "zh", "ja", "en"])
+                widget.setCurrentText(str(manifest.get(key, "") or ""))
+            elif kind == "combo_bool":
+                widget = QComboBox(); widget.addItem("未设置", "")
+                widget.addItem("Yes", True); widget.addItem("No", False)
+                value = manifest.get(key)
+                widget.setCurrentIndex(1 if value is True else 2 if value is False else 0)
+            else:
+                widget = QComboBox(); widget.addItem("从右向左", "rtl"); widget.addItem("从左向右", "ltr")
+                widget.setCurrentIndex(0 if manifest.get(key, "rtl") == "rtl" else 1)
+            fields[key] = widget
+            form.addRow(label, widget)
+        form.addRow("Format / 图片格式", QLabel(", ".join(manifest.get("image_formats", []) or [])))
+        form.addRow("PageCount / 图片页数", QLabel(str(len(index.get("pages", [])))))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        values = {}
+        for key, widget in fields.items():
+            if isinstance(widget, QLineEdit):
+                value = widget.text().strip()
+                if key in {"characters", "genres", "tags"}:
+                    value = [part.strip() for part in value.split(",") if part.strip()]
+            elif key in {"language_iso", "reading_direction"}:
+                value = widget.currentData() if key == "reading_direction" else widget.currentText()
+            else:
+                value = widget.currentData()
+            values[key] = value
+        try:
+            updated = update_cbx_metadata(path, values)
+            self._catalog.upsert(path, updated, index)
+        except Exception as exc:
+            QMessageBox.critical(self, "保存失败", f"CBX 元数据未能安全保存：\n{exc}\n\n原文件应保持不变。")
+            return
+        if self.series_root:
+            self._show_series_page()
+        self.status.setText(f"已更新 CBX 信息：{path.name}")
 
     def _edit_author(self, target: str | None = None):
         folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
@@ -1556,12 +1655,12 @@ class ComicReader(QMainWindow):
             if root not in scanned_roots:
                 scanned_roots.append(root)
         self._save_library_data()
-        self.work_status.setText(f"● 扫描完成：{total_cbz} 本 CBZ")
+        self.work_status.setText(f"● 扫描完成：{total_cbz} 本漫画")
         folders = sorted(entries.values(), key=lambda item: (natural_key(Path(item['folder']).name), natural_key(item['folder'])))
         self._library_cards = {}
         self.home_hint.setText(f"{len(folders)} 个系列 · {total_cbz} 本漫画")
         if not folders:
-            self.home_hint.setText("没有找到漫画 · 添加一个漫画目录，自动扫描其中的 CBZ")
+            self.home_hint.setText("没有找到漫画 · 添加一个漫画目录，自动扫描其中的 CBZ / CBX")
             return
         columns = max(1, min(6, max(1, self.home_scroll.viewport().width()) // 230))
         for index, item in enumerate(folders):
@@ -1600,7 +1699,8 @@ class ComicReader(QMainWindow):
             title = Path(path).stem
             cover = self._volume_cover_pixmap(path)
             cbz_author = self._library_data.get("cbz_metadata", {}).get(path, {}).get("author", "")
-            subtitle = f"CBZ · 作者：{cbz_author}" if cbz_author else "CBZ"
+            archive_type = Path(path).suffix[1:].upper()
+            subtitle = f"{archive_type} · 作者：{cbz_author}" if cbz_author else archive_type
             card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), subtitle, context_target=path)
             self.volume_grid.addWidget(card, slot // columns, slot % columns)
             slot += 1
@@ -2152,7 +2252,7 @@ class ComicReader(QMainWindow):
         self._show_series_page()
         self._recent = [target] + [p for p in self._recent if p != target]
         self._save_recent()
-        self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本 CBZ / {len(visible_children)} 个子目录")
+        self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本漫画 / {len(visible_children)} 个子目录")
 
     def pack_image_folder_to_cbz(self):
         folder = QFileDialog.getExistingDirectory(self, "选择要打包的图片文件夹", "")
@@ -2254,7 +2354,7 @@ class ComicReader(QMainWindow):
     def _open_cbz_async(self, path: str):
         """Load archive metadata in a worker; keep the standalone reader responsive."""
         self.page_label.setText("正在读取漫画目录…")
-        worker = ArchiveOpenWorker(path)
+        worker = ArchiveOpenWorker(path, str(self._library_data_path.parent / "comic_catalog.sqlite3"))
         worker.signals.finished.connect(self._archive_open_finished)
         self._archive_open_worker = worker
         self._pool.start(worker)
@@ -2267,6 +2367,12 @@ class ComicReader(QMainWindow):
             QMessageBox.critical(self, "无法打开 CBZ", error)
             return
         self._open_cbz_with_pages(path, list(pages))
+        if Path(path).suffix.lower() == ".cbx":
+            try:
+                manifest, index = read_cbx(path)
+                self._catalog.upsert(path, manifest, index)
+            except Exception:
+                pass
 
     def open_cbz(self, path: str):
         # Library mode delegates all reading to a separate process. The Reader
@@ -2457,6 +2563,12 @@ class ComicReader(QMainWindow):
         if self.archive_path and is_comic_archive(self.archive_path):
             self._library_data.setdefault("progress", {})[str(Path(self.archive_path).resolve())] = self.page_index
             self._save_library_data()
+            if Path(self.archive_path).suffix.lower() == ".cbx":
+                try:
+                    self._catalog.set_progress(self.archive_path, self.page_index)
+                except Exception:
+                    # JSON remains the compatibility fallback; catalog failure must not interrupt reading.
+                    pass
         for index, button in enumerate(self._thumb_buttons):
             button.setChecked(index == self.page_index)
         self.thumb_scroll.ensureWidgetVisible(self._thumb_buttons[self.page_index])

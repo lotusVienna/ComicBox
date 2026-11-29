@@ -4,7 +4,8 @@ import zipfile
 from pathlib import Path
 from PIL import Image
 
-from comicbox.cbx import convert_cbz_to_cbx, validate_cbx, default_manifest
+from comicbox.cbx import convert_cbz_to_cbx, validate_cbx, default_manifest, update_cbx_metadata, read_cbx
+from comicbox.catalog import ComicCatalog
 
 
 class CBXTests(unittest.TestCase):
@@ -48,6 +49,32 @@ class CBXTests(unittest.TestCase):
                 convert_cbz_to_cbx(source)
             self.assertTrue(source.exists())
             self.assertEqual(target.read_bytes(), b"keep")
+
+    def test_metadata_update_preserves_pages_and_validates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self.make_cbz(Path(tmp))
+            target = convert_cbz_to_cbx(source, replace_source=False)
+            before = target.stat().st_size
+            updated = update_cbx_metadata(target, {"title": "无职转生", "custom_name": "测试自定义名", "genres": ["奇幻", "冒险"]})
+            self.assertEqual(updated["title"], "无职转生")
+            self.assertEqual(updated["custom_name"], "测试自定义名")
+            manifest, index = read_cbx(target)
+            self.assertEqual(manifest["page_count"], 3)
+            self.assertEqual(len(index["pages"]), 3)
+            self.assertTrue(target.exists())
+
+    def test_sqlite_catalog_uses_file_fingerprint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = self.make_cbz(Path(tmp))
+            target = convert_cbz_to_cbx(source, replace_source=False)
+            manifest, index = read_cbx(target)
+            catalog = ComicCatalog(Path(tmp) / "catalog.sqlite3")
+            catalog.upsert(target, manifest, index)
+            cached = catalog.get(target)
+            self.assertEqual(cached["metadata"]["page_count"], 3)
+            self.assertEqual(len(cached["page_index"]["pages"]), 3)
+            catalog.set_progress(target, 2)
+            self.assertEqual(catalog.get(target)["last_page"], 2)
 
 
 if __name__ == "__main__":

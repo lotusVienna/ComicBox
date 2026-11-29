@@ -24,6 +24,9 @@ class ComicCatalog:
                 page_index_json TEXT, last_page INTEGER NOT NULL DEFAULT 0,
                 updated_at REAL NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS idx_comics_title ON comics(json_extract(metadata_json, '$.title'))")
+            db.execute("""CREATE TABLE IF NOT EXISTS comic_flags (
+                path TEXT PRIMARY KEY, is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_read INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)""")
 
     def get(self, path: str | Path):
         p = Path(path)
@@ -60,3 +63,23 @@ class ComicCatalog:
                 (term, term),
             ).fetchall()
         return [row[0] for row in rows]
+
+    def get_flags(self, path: str | Path):
+        key = str(Path(path).resolve())
+        with self._connect() as db:
+            row = db.execute("SELECT is_favorite,is_read FROM comic_flags WHERE path=?", (key,)).fetchone()
+        return {"favorite": bool(row[0]), "read": bool(row[1])} if row else {"favorite": False, "read": False}
+
+    def set_flags(self, path: str | Path, *, favorite: bool | None = None, read: bool | None = None):
+        key = str(Path(path).resolve())
+        current = self.get_flags(path)
+        if favorite is not None:
+            current["favorite"] = bool(favorite)
+        if read is not None:
+            current["read"] = bool(read)
+        with self._connect() as db:
+            db.execute("""INSERT INTO comic_flags(path,is_favorite,is_read,updated_at) VALUES(?,?,?,?)
+                ON CONFLICT(path) DO UPDATE SET is_favorite=excluded.is_favorite,
+                is_read=excluded.is_read,updated_at=excluded.updated_at""",
+                (key, int(current["favorite"]), int(current["read"]), time.time()))
+        return current

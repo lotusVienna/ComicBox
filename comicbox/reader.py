@@ -740,23 +740,12 @@ class ComicReader(QMainWindow):
 
     def _build_ui(self):
         """Build a simple three-level UI: library -> series -> reader."""
-        # A single application-level toolbar stays visible above every page.
-        # Page-specific headers remain below it for navigation and contextual controls.
+        # Library pages own their toolbars. Refresh is placed beside the cover
+        # layout control on Home/Series and is intentionally absent from Reader.
         central = QWidget()
         central_layout = QVBoxLayout(central)
         central_layout.setContentsMargins(0, 0, 0, 0)
         central_layout.setSpacing(0)
-        self.global_toolbar = QWidget()
-        self.global_toolbar.setObjectName("globalToolbar")
-        global_toolbar_layout = QHBoxLayout(self.global_toolbar)
-        global_toolbar_layout.setContentsMargins(12, 7, 12, 7)
-        global_toolbar_layout.setSpacing(8)
-        global_toolbar_layout.addStretch(1)
-        self.global_refresh_button = QPushButton("⟳  刷新")
-        self.global_refresh_button.setToolTip("刷新漫画库")
-        self.global_refresh_button.clicked.connect(self._refresh_recent)
-        global_toolbar_layout.addWidget(self.global_refresh_button)
-        central_layout.addWidget(self.global_toolbar)
         self.stack = QStackedWidget()
         central_layout.addWidget(self.stack, 1)
         self.setCentralWidget(central)
@@ -842,6 +831,10 @@ class ComicReader(QMainWindow):
         self.card_layout_button.setToolTip("点击循环切换：1:1 → 2:3 → 列表")
         self.card_layout_button.clicked.connect(self._cycle_card_layout)
         home_header.addWidget(self.card_layout_button)
+        self.home_refresh_button = QPushButton("⟳  刷新")
+        self.home_refresh_button.setToolTip("刷新漫画库")
+        self.home_refresh_button.clicked.connect(self._refresh_recent)
+        home_header.addWidget(self.home_refresh_button)
         self.add_series_button = QPushButton("＋  添加目录")
         self.add_series_button.clicked.connect(self.open_folder_dialog)
         home_header.addWidget(self.add_series_button)
@@ -949,6 +942,10 @@ class ComicReader(QMainWindow):
         self.series_layout_button.setObjectName("layoutCycleButton")
         self.series_layout_button.clicked.connect(self._cycle_card_layout)
         series_header.addWidget(self.series_layout_button)
+        self.series_refresh_button = QPushButton("⟳  刷新")
+        self.series_refresh_button.setToolTip("刷新漫画库")
+        self.series_refresh_button.clicked.connect(self._refresh_recent)
+        series_header.addWidget(self.series_refresh_button)
         self.series_settings_button = QToolButton()
         self.series_settings_button.setText("⚙ 设置")
         self.series_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -1139,9 +1136,8 @@ class ComicReader(QMainWindow):
         self.stack.setCurrentWidget(self.home_page)
         self.home_header_widget.setObjectName("homeHeaderWidget")
         self.series_header_widget.setObjectName("seriesHeaderWidget")
-        self._top_toolbar_visible = self._library_data.get("top_toolbar_visible", True) is not False
-        for widget in (self.global_toolbar, self.home_header_widget, self.series_header_widget, self.reader_header):
-            widget.setVisible(self._top_toolbar_visible)
+        # No separate global toolbar: Home and Series each place Refresh in
+        # their own header. Reader remains a clean, dedicated reading surface.
         self._update_layout_cycle_buttons()
 
     def _create_settings_menu(self):
@@ -1193,16 +1189,6 @@ class ComicReader(QMainWindow):
         self._series_record()["mode"] = mode
         self._save_library_data()
         self.status.setText("阅读模式：" + ("连续阅读" if mode == "continuous" else "独立阅读"))
-
-    def _toggle_top_toolbar(self):
-        visible = not bool(getattr(self, "_top_toolbar_visible", True))
-        self._top_toolbar_visible = visible
-        for widget_name in ("global_toolbar", "home_header_widget", "series_header_widget", "reader_header"):
-            widget = getattr(self, widget_name, None)
-            if widget is not None:
-                widget.setVisible(visible)
-        self._library_data["top_toolbar_visible"] = visible
-        self._save_library_data()
 
     def _recent_item_context_menu(self, list_widget: QListWidget, position):
         item = list_widget.itemAt(position)
@@ -1729,6 +1715,8 @@ class ComicReader(QMainWindow):
     def _configure_standalone_reader(self):
         """A minimal CBZ-only branch launched by Windows Explorer file association."""
         self.setWindowTitle(f"ComicBox Reader - {Path(self._standalone_path).name}")
+        # The standalone reader is intentionally isolated from library controls.
+        # No library Refresh button is created on the Reader page.
         self.home_page.hide()
         self.series_page.hide()
         self.reader_home_button.hide()
@@ -2245,9 +2233,14 @@ class ComicReader(QMainWindow):
     def _build_navigation_shortcuts(self):
         defaults = {
             "back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H",
-            "toolbar": "Ctrl+D", "fullscreen": "F11",
+            "fullscreen": "F11",
         }
         saved = self._library_data.get("shortcuts", {})
+        # Remove the obsolete Ctrl+D toolbar toggle from older settings.
+        if isinstance(saved, dict) and "toolbar" in saved:
+            saved.pop("toolbar", None)
+            self._library_data["shortcuts"] = saved
+            self._save_library_data()
         for old_action in self._shortcut_actions.values():
             self.removeAction(old_action)
             old_action.deleteLater()
@@ -2290,8 +2283,6 @@ class ComicReader(QMainWindow):
                 self._toggle_series_sidebar()
             elif current == self.home_page:
                 self.home_sidebar.setVisible(not self.home_sidebar.isVisible())
-        elif name == "toolbar":
-            self._toggle_top_toolbar()
         elif name == "fullscreen" and self.stack.currentWidget() == self.reader_page:
             self.toggle_fullscreen()
         elif name == "faster":
@@ -2304,8 +2295,8 @@ class ComicReader(QMainWindow):
         dialog.setWindowTitle("快捷键设置")
         form = QFormLayout(dialog)
         labels = {"back": "返回上一个界面", "home": "返回首页", "sidebar": "隐藏 / 显示左侧列表",
-                  "toolbar": "隐藏 / 显示顶部工具栏", "fullscreen": "全屏 / 退出全屏"}
-        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "toolbar": "Ctrl+D", "fullscreen": "F11"}
+                  "fullscreen": "全屏 / 退出全屏"}
+        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "fullscreen": "F11"}
         edits = {}
         for key, label in labels.items():
             edit = QKeySequenceEdit(self._shortcut_actions[key].shortcut(), dialog)

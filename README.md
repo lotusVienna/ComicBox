@@ -1,22 +1,12 @@
-# ComicBox v0.3.12
+# ComicBox v0.3.13
 
-## v0.3.12 — Global toolbar and navigation refinements
-- Added a persistent application-level toolbar above Home, Series, and Reader pages, including a Refresh button.
-- Ctrl+D hides/shows the global toolbar and page-specific headers together.
-- Hid vertical scrollbars in the left-side recent lists and reader volume list; mouse-wheel scrolling remains enabled by native QListWidget behavior.
-- Removed the four unused settings-menu actions: direct comic opening, opening an image folder, searching series covers, and uploading series covers.
-
-## v0.3.14 — Historical notes (source baseline documentation)
-- Replaced the home layout dropdown with a persistent cycle button: 1:1 → 2:3 → List → 1:1.
-- Added the same always-visible search and layout controls to the series header. Search continues to use the local catalog/index.
-- Fixed duplicate/overlapping home cards by clearing the previous grid before rebuilding from the last successful in-memory scan result.
-- Reflowed cards after window resizing without starting a NAS scan.
-- CBX cover loading now prefers the archive's `cover.jpg`; directory cards reuse existing generated cover cache when available.
-- Comic cards use the compact four-line metadata presentation and a higher-contrast blue work-site link; duplicate archive-type footer is removed.
-- Recent Added context menu now includes open, reveal folder, copy path, favorite toggle, read/unread state, reload cover, and remove from Recent Added. Removal never deletes the archive.
-- Removed archive-card context actions for editing metadata and opening the work website.
-- Improved metadata dialog spacing, colors, date picker, and field presentation.
-- Version bumped to 0.3.14.
+## v0.3.13 — Toolbar placement and navigation refinements
+- Removed the extra application-wide toolbar row that caused Refresh to appear above the page controls.
+- Home toolbar order is Search → Cover layout → Refresh → Add Directory → Settings.
+- Series toolbar places Refresh immediately after the cover-layout control; it refreshes the library index without adding a separate top row.
+- Reader pages do not create or display a library Refresh button.
+- Removed the unrequested Ctrl+D toolbar-visibility shortcut; Ctrl+H sidebar behavior and other existing shortcuts remain.
+- Kept the hidden vertical scrollbars with native mouse-wheel scrolling and retained removal of the four unused settings actions.
 
 # ComicBox v0.3.13
 

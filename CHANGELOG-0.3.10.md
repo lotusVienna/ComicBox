@@ -1,4 +1,4 @@
-# ComicBox v0.3.18
+# ComicBox v0.3.10
 
 ## 修复
 - 修复单实例启动崩溃：QLocalSocket / QLocalServer 从错误的 PySide6.QtCore 导入路径改为 PySide6.QtNetwork。

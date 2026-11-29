@@ -740,8 +740,26 @@ class ComicReader(QMainWindow):
 
     def _build_ui(self):
         """Build a simple three-level UI: library -> series -> reader."""
+        # A single application-level toolbar stays visible above every page.
+        # Page-specific headers remain below it for navigation and contextual controls.
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+        self.global_toolbar = QWidget()
+        self.global_toolbar.setObjectName("globalToolbar")
+        global_toolbar_layout = QHBoxLayout(self.global_toolbar)
+        global_toolbar_layout.setContentsMargins(12, 7, 12, 7)
+        global_toolbar_layout.setSpacing(8)
+        global_toolbar_layout.addStretch(1)
+        self.global_refresh_button = QPushButton("⟳  刷新")
+        self.global_refresh_button.setToolTip("刷新漫画库")
+        self.global_refresh_button.clicked.connect(self._refresh_recent)
+        global_toolbar_layout.addWidget(self.global_refresh_button)
+        central_layout.addWidget(self.global_toolbar)
         self.stack = QStackedWidget()
-        self.setCentralWidget(self.stack)
+        central_layout.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
 
         # Home: compact navigation rail + recursive CBZ series library.
         self.home_page = QWidget()
@@ -778,7 +796,7 @@ class ComicReader(QMainWindow):
         self.recent_cbz_list.setFrameShape(QFrame.Shape.NoFrame)
         self.recent_cbz_list.setSpacing(3)
         self.recent_cbz_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.recent_cbz_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
         self.recent_cbz_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -824,9 +842,6 @@ class ComicReader(QMainWindow):
         self.card_layout_button.setToolTip("点击循环切换：1:1 → 2:3 → 列表")
         self.card_layout_button.clicked.connect(self._cycle_card_layout)
         home_header.addWidget(self.card_layout_button)
-        self.refresh_library_button = QPushButton("⟳  刷新")
-        self.refresh_library_button.clicked.connect(self._refresh_recent)
-        home_header.addWidget(self.refresh_library_button)
         self.add_series_button = QPushButton("＋  添加目录")
         self.add_series_button.clicked.connect(self.open_folder_dialog)
         home_header.addWidget(self.add_series_button)
@@ -896,7 +911,7 @@ class ComicReader(QMainWindow):
         self.series_recent_cbz_list.setFrameShape(QFrame.Shape.NoFrame)
         self.series_recent_cbz_list.setSpacing(3)
         self.series_recent_cbz_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.series_recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.series_recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.series_recent_cbz_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.series_recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
         self.series_recent_cbz_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1017,6 +1032,7 @@ class ComicReader(QMainWindow):
         self.reader_volume_list.setMaximumWidth(260)
         self.reader_volume_list.setIconSize(QSize(42, 58))
         self.reader_volume_list.setSpacing(4)
+        self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
         self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.reader_volume_list.setDefaultDropAction(Qt.DropAction.MoveAction)
@@ -1124,7 +1140,7 @@ class ComicReader(QMainWindow):
         self.home_header_widget.setObjectName("homeHeaderWidget")
         self.series_header_widget.setObjectName("seriesHeaderWidget")
         self._top_toolbar_visible = self._library_data.get("top_toolbar_visible", True) is not False
-        for widget in (self.home_header_widget, self.series_header_widget, self.reader_header):
+        for widget in (self.global_toolbar, self.home_header_widget, self.series_header_widget, self.reader_header):
             widget.setVisible(self._top_toolbar_visible)
         self._update_layout_cycle_buttons()
 
@@ -1132,19 +1148,11 @@ class ComicReader(QMainWindow):
         menu = QMenu(self)
         add_series = menu.addAction("添加系列文件夹…")
         add_series.triggered.connect(self.open_folder_dialog)
-        open_cbz_action = menu.addAction("直接打开漫画…")
-        open_cbz_action.triggered.connect(self.open_dialog)
-        open_images = menu.addAction("打开图片文件夹…")
-        open_images.triggered.connect(self.open_folder_dialog)
         pack_images = menu.addAction("将图片文件夹打包为 CBZ…")
         pack_images.triggered.connect(self.pack_image_folder_to_cbz)
         convert_cbx = menu.addAction("将 CBZ 转换为 CBX 原生格式…")
         convert_cbx.triggered.connect(self.convert_cbz_to_cbx_dialog)
         menu.addSeparator()
-        search_cover = menu.addAction("搜索系列封面…")
-        search_cover.triggered.connect(self._search_cover)
-        upload_cover = menu.addAction("上传系列封面…")
-        upload_cover.triggered.connect(self._upload_cover)
         browse_menu = menu.addMenu("漫画库目录模式")
         browse_a = browse_menu.addAction("模式 A：完整目录层级")
         browse_b = browse_menu.addAction("模式 B：纯漫画入口（只显示含漫画文件的文件夹）")
@@ -1189,7 +1197,7 @@ class ComicReader(QMainWindow):
     def _toggle_top_toolbar(self):
         visible = not bool(getattr(self, "_top_toolbar_visible", True))
         self._top_toolbar_visible = visible
-        for widget_name in ("home_header_widget", "series_header_widget", "reader_header"):
+        for widget_name in ("global_toolbar", "home_header_widget", "series_header_widget", "reader_header"):
             widget = getattr(self, widget_name, None)
             if widget is not None:
                 widget.setVisible(visible)

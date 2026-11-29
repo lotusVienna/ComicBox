@@ -219,7 +219,7 @@ class LibraryScanSignals(QObject):
 
 class LibraryScanWorker(QRunnable):
     """Scan library roots and extract first covers without blocking the GUI."""
-    def __init__(self, generation: int, roots: list[str], browse_mode: str, series_data: dict, cache_root: str, previous_index: dict | None = None):
+    def __init__(self, generation: int, roots: list[str], browse_mode: str, series_data: dict, cache_root: str, previous_index: dict | None = None, catalog_path: str | None = None):
         super().__init__()
         self.generation = generation
         self.roots = roots
@@ -227,6 +227,7 @@ class LibraryScanWorker(QRunnable):
         self.series_data = series_data if isinstance(series_data, dict) else {}
         self.cache_root = Path(cache_root)
         self.previous_index = previous_index if isinstance(previous_index, dict) else {}
+        self.catalog_path = catalog_path
         self.signals = LibraryScanSignals()
 
     @staticmethod
@@ -333,6 +334,17 @@ class LibraryScanWorker(QRunnable):
                 for cbz in own_files:
                     try:
                         recent_files.append((os.path.getmtime(cbz), cbz))
+                        if Path(cbz).suffix.lower() == ".cbx" and self.catalog_path:
+                            # Index CBX metadata during background scanning so homepage search
+                            # works before the user manually opens each series.
+                            try:
+                                with zipfile.ZipFile(cbz, "r") as archive:
+                                    manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                                    page_index = json.loads(archive.read("index.json").decode("utf-8"))
+                                ComicCatalog(self.catalog_path).upsert(cbz, manifest, page_index)
+                            except Exception:
+                                # A single malformed/locked CBX must not invalidate the directory index.
+                                pass
                     except OSError:
                         raise OSError(f"扫描期间文件消失：{cbz}")
                 self.signals.progress.emit(self.generation, scanned_dirs, len(recent_files), folder_key)
@@ -613,6 +625,30 @@ class CoverSearchWorker(QRunnable):
         self.signals.finished.emit(self.generation,results,"；".join(errors[:3]))
 
 
+class MetadataSaveSignals(QObject):
+    finished = Signal(str, object, object, str)
+
+
+class MetadataSaveWorker(QRunnable):
+    """Rewrite CBX metadata and update SQLite without blocking the GUI thread."""
+    def __init__(self, path: str, values: dict, index: dict, catalog_path: str):
+        super().__init__()
+        self.path = path
+        self.values = values
+        self.index = index
+        self.catalog_path = catalog_path
+        self.signals = MetadataSaveSignals()
+
+    @Slot()
+    def run(self):
+        try:
+            updated = update_cbx_metadata(self.path, self.values)
+            ComicCatalog(self.catalog_path).upsert(self.path, updated, self.index)
+            self.signals.finished.emit(self.path, updated, self.index, "")
+        except Exception as exc:
+            self.signals.finished.emit(self.path, None, self.index, str(exc))
+
+
 class ComicReader(QMainWindow):
     def __init__(self, standalone_path: str | None = None):
         super().__init__()
@@ -765,6 +801,18 @@ class ComicReader(QMainWindow):
         heading_box.addWidget(self.home_hint)
         home_header.addLayout(heading_box)
         home_header.addStretch(1)
+        self.library_search_edit = QLineEdit()
+        self.library_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
+        self.library_search_edit.setClearButtonEnabled(True)
+        self.library_search_edit.setMinimumWidth(230)
+        self.library_search_edit.textChanged.connect(self._apply_library_search)
+        home_header.addWidget(self.library_search_edit)
+        self.card_layout_combo = QComboBox()
+        self.card_layout_combo.addItem("封面比例 2:3", "2:3")
+        self.card_layout_combo.addItem("封面比例 1:1", "1:1")
+        self.card_layout_combo.addItem("列表形式", "list")
+        self.card_layout_combo.currentIndexChanged.connect(self._apply_card_layout)
+        home_header.addWidget(self.card_layout_combo)
         self.refresh_library_button = QPushButton("⟳  刷新")
         self.refresh_library_button.clicked.connect(self._refresh_recent)
         home_header.addWidget(self.refresh_library_button)
@@ -1216,40 +1264,78 @@ class ComicReader(QMainWindow):
         except Exception:
             return QPixmap()
 
-    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = "", context_target: str | None = None):
+    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = "", context_target: str | None = None, page_count: int | None = None, web_url: str = "", tags=None, series_name: str = "", archive_type: str = ""):
+
         card = QFrame()
+        list_mode = getattr(self, "_card_layout_mode", "2:3") == "list"
         card.setMinimumWidth(190)
-        card.setMaximumWidth(270)
+        card.setMaximumWidth(16777215 if list_mode else 270)
+        card.setMinimumHeight(112 if list_mode else 0)
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         card.setStyleSheet("QFrame { background:#292e36; border:1px solid #39414c; border-radius:10px; } QFrame:hover { background:#343b46; border:1px solid #687587; }")
-        layout = QVBoxLayout(card)
+        layout = QHBoxLayout(card) if list_mode else QVBoxLayout(card)
         layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
+        layout.setSpacing(12 if list_mode else 8)
         image = QLabel()
-        image.setMinimumSize(150, 150)
-        image.setMaximumHeight(190)
-        image.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        ratio = getattr(self, "_card_cover_ratio", (2, 3))
+        cover_width = 82 if list_mode else 150
+        cover_height = round(cover_width * ratio[1] / ratio[0])
+        image.setFixedSize(cover_width, cover_height)
+        image.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         image.setStyleSheet("background:#191c21;border:0;border-radius:5px;")
         if not cover.isNull():
-            image.setPixmap(cover)
+            image.setPixmap(cover.scaled(image.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         else:
             image.setText("ComicBox")
             image.setStyleSheet("background:#191c21;color:#858d99;border:0;border-radius:5px;")
         card._cover_label = image
-        layout.addWidget(image, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addWidget(image, 0, Qt.AlignmentFlag.AlignVCenter if list_mode else Qt.AlignmentFlag.AlignHCenter)
+        details = QVBoxLayout() if list_mode else layout
+        if list_mode:
+            layout.addLayout(details, 1)
         name = QLabel(title)
         name.setWordWrap(True)
-        name.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
+        name.setAlignment((Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter) | Qt.AlignmentFlag.AlignTop)
         name.setStyleSheet("font-size:13px;font-weight:600;border:0;background:transparent;")
-        name.setFixedHeight(38)
-        layout.addWidget(name)
+        if not list_mode:
+            name.setFixedHeight(38)
+        details.addWidget(name)
+        if series_name:
+            series_label = QLabel(series_name)
+            series_label.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
+            series_label.setStyleSheet("font-size:11px;color:#aab2bf;border:0;background:transparent;")
+            details.addWidget(series_label)
+        if page_count is not None or archive_type:
+            info = f"{int(page_count)} 页" if page_count is not None else ""
+            if archive_type:
+                info = (info + " · " if info else "") + archive_type.upper()
+            page_label = QLabel(info)
+            page_label.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
+            page_label.setStyleSheet("font-size:11px;color:#aab2bf;border:0;background:transparent;")
+            details.addWidget(page_label)
+        tag_values = [str(tag).strip() for tag in (tags or []) if str(tag).strip()]
+        if tag_values:
+            tag_label = QLabel(" · ".join(tag_values[:5]))
+            tag_label.setWordWrap(True)
+            tag_label.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
+            tag_label.setStyleSheet("font-size:11px;color:#c2cad5;border:0;background:transparent;")
+            details.addWidget(tag_label)
+        if web_url:
+            safe_url = str(web_url).strip()
+            if safe_url.startswith(("https://", "http://")):
+                import html
+                web_link = QLabel(f'<a href="{html.escape(safe_url, quote=True)}">打开作品网页 ↗</a>')
+                web_link.setOpenExternalLinks(True)
+                web_link.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+                web_link.setStyleSheet("font-size:11px;border:0;background:transparent;")
+                details.addWidget(web_link)
         if subtitle:
             sub = QLabel(subtitle)
             sub.setWordWrap(True)
             sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             sub.setStyleSheet("font-size:11px;color:#929ba8;border:0;background:transparent;")
-            layout.addWidget(sub)
+            details.addWidget(sub)
         card.mousePressEvent = lambda event: callback() if event.button() == Qt.MouseButton.LeftButton else None
         if context_target:
             card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1270,13 +1356,32 @@ class ComicReader(QMainWindow):
         menu = QMenu(self)
         search = menu.addAction("搜索封面…")
         upload = menu.addAction("手动上传封面…")
+        web_url = ""
         if path.is_file() and path.suffix.lower() == ".cbx":
             metadata = menu.addAction("编辑漫画信息…")
-        elif path.is_file() and path.suffix.lower() == ".cbz":
+            try:
+                cached = self._catalog.get(path)
+                manifest = cached.get("metadata", {}) if cached else None
+                if not manifest:
+                    manifest, _ = read_cbx(path)
+                web_url = str(manifest.get("web", "") or "").strip()
+            except Exception:
+                web_url = ""
+        else:
+            metadata = None
+        web_action = menu.addAction("打开作品网页")
+        valid_web = web_url.startswith(("https://", "http://"))
+        web_action.setEnabled(valid_web)
+        menu.addSeparator()
+        if path.is_file() and path.suffix.lower() == ".cbz":
             metadata = menu.addAction("填写作者信息…")
         else:
             metadata = menu.addAction("填写作者信息…")
         chosen = menu.exec(global_pos)
+        if chosen is web_action:
+            if valid_web:
+                webbrowser.open(web_url)
+            return
         if chosen is search:
             self._search_cover(folder)
         elif chosen is upload:
@@ -1355,15 +1460,55 @@ class ComicReader(QMainWindow):
             else:
                 value = widget.currentData()
             values[key] = value
-        try:
-            updated = update_cbx_metadata(path, values)
-            self._catalog.upsert(path, updated, index)
-        except Exception as exc:
-            QMessageBox.critical(self, "保存失败", f"CBX 元数据未能安全保存：\n{exc}\n\n原文件应保持不变。")
+        self.work_status.setText(f"● 正在后台保存元数据：{path.name}")
+        worker = MetadataSaveWorker(
+            str(path), values, index, str(self._library_data_path.parent / "comic_catalog.sqlite3")
+        )
+        worker.signals.finished.connect(self._metadata_save_finished)
+        self._metadata_save_worker = worker
+        self._pool.start(worker)
+
+    @Slot(str, object, object, str)
+    def _metadata_save_finished(self, path: str, updated, index, error: str):
+        if error:
+            self.work_status.setText("● 元数据保存失败")
+            QMessageBox.critical(self, "保存失败", f"CBX 元数据未能安全保存：\n{error}\n\n请检查 NAS 连接和文件占用；原文件应保持不变。")
             return
+        self.work_status.setText(f"● 元数据已保存：{Path(path).name}")
+        self.status.setText(f"已更新 CBX 信息：{Path(path).name}")
         if self.series_root:
             self._show_series_page()
-        self.status.setText(f"已更新 CBX 信息：{path.name}")
+        else:
+            self._refresh_recent()
+
+    def _apply_library_search(self, text: str):
+        query = text.strip().casefold()
+        matching = set()
+        if query:
+            try:
+                matching = {os.path.normcase(os.path.abspath(p)) for p in self._catalog.search_paths(query)}
+            except Exception:
+                matching = set()
+        for folder, card in getattr(self, "_library_cards", {}).items():
+            folder_key = os.path.normcase(os.path.abspath(folder))
+            visible = not query or query in Path(folder).name.casefold() or any(
+                path == folder_key or path.startswith(folder_key + os.sep) for path in matching
+            )
+            card.setVisible(visible)
+
+    def _apply_card_layout(self, *_):
+        value = self.card_layout_combo.currentData() if hasattr(self, "card_layout_combo") else "2:3"
+        self._card_layout_mode = value if value == "list" else "cover"
+        ratios = {"2:3": (2, 3), "1:1": (1, 1)}
+        if value != "list":
+            self._card_cover_ratio = ratios.get(value, (2, 3))
+        # Rebuild from the in-memory directory index only; changing presentation must
+        # never trigger a NAS rescan.
+        if self.stack.currentWidget() == self.home_page:
+            if getattr(self, "_last_library_scan_result", None):
+                self._library_scan_finished(self._library_scan_generation, self._last_library_scan_result)
+        elif self.series_root:
+            self._show_series_page()
 
     def _edit_author(self, target: str | None = None):
         folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
@@ -1552,6 +1697,7 @@ class ComicReader(QMainWindow):
         worker = LibraryScanWorker(
             generation, roots, self.browse_mode,
             self._library_data.get("series", {}), str(self._cache_root), self._directory_index,
+            str(self._library_data_path.parent / "comic_catalog.sqlite3"),
         )
         worker.signals.scanned.connect(self._library_scan_finished)
         worker.signals.cover_ready.connect(self._library_cover_ready)
@@ -1591,7 +1737,7 @@ class ComicReader(QMainWindow):
             return
         image = QImage()
         if image.loadFromData(raw):
-            pixmap = QPixmap.fromImage(image).scaled(QSize(150, 190), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pixmap = QPixmap.fromImage(image).scaled(card._cover_label.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             card._cover_label.setPixmap(pixmap)
             card._cover_label.setText("")
 
@@ -1662,7 +1808,7 @@ class ComicReader(QMainWindow):
         if not folders:
             self.home_hint.setText("没有找到漫画 · 添加一个漫画目录，自动扫描其中的 CBZ / CBX")
             return
-        columns = max(1, min(6, max(1, self.home_scroll.viewport().width()) // 230))
+        columns = 1 if getattr(self, "_card_layout_mode", "cover") == "list" else max(1, min(6, max(1, self.home_scroll.viewport().width()) // 230))
         for index, item in enumerate(folders):
             folder = item['folder']
             own_files = item.get('own_files', [])
@@ -1677,6 +1823,9 @@ class ComicReader(QMainWindow):
             self._library_cards[folder] = card
             self.home_grid.addWidget(card, index // columns, index % columns)
         self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)
+        self._last_library_scan_result = result
+        if hasattr(self, "library_search_edit"):
+            self._apply_library_search(self.library_search_edit.text())
 
     def _show_series_page(self):
         if not self.series_root:
@@ -1693,7 +1842,7 @@ class ComicReader(QMainWindow):
             self.series_cbz_list.addItem(entry)
         self.series_sidebar.setVisible(not self._series_sidebar_collapsed)
         self.series_sidebar_hide_button.setText("显示列表" if self._series_sidebar_collapsed else "隐藏列表")
-        columns = max(1, min(7, max(1, self.volume_scroll.viewport().width()) // 230))
+        columns = 1 if getattr(self, "_card_layout_mode", "cover") == "list" else max(1, min(7, max(1, self.volume_scroll.viewport().width()) // 230))
         slot = 0
         for path in files:
             title = Path(path).stem
@@ -1701,7 +1850,25 @@ class ComicReader(QMainWindow):
             cbz_author = self._library_data.get("cbz_metadata", {}).get(path, {}).get("author", "")
             archive_type = Path(path).suffix[1:].upper()
             subtitle = f"{archive_type} · 作者：{cbz_author}" if cbz_author else archive_type
-            card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), subtitle, context_target=path)
+            page_count = None
+            web_url = ""
+            tags = []
+            series_name = ""
+            if Path(path).suffix.lower() == ".cbx":
+                try:
+                    cached = self._catalog.get(path)
+                    manifest = cached.get("metadata", {}) if cached else None
+                    if not manifest:
+                        manifest, _ = read_cbx(path)
+                        self._catalog.upsert(path, manifest)
+                    page_count = int(manifest.get("page_count", 0) or 0)
+                    web_url = str(manifest.get("web", "") or "")
+                    tags = manifest.get("tags", []) or []
+                    series_name = str(manifest.get("series", "") or "")
+                    title = manifest.get("display_name") or title
+                except Exception:
+                    pass
+            card = self._make_cover_card(title, cover, lambda p=path: self._start_reading(p), subtitle, context_target=path, page_count=page_count, web_url=web_url, tags=tags, series_name=series_name, archive_type=archive_type)
             self.volume_grid.addWidget(card, slot // columns, slot % columns)
             slot += 1
         if self.browse_mode in {"A", "C"}:

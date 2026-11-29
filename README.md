@@ -1,4 +1,12 @@
-﻿# ComicBox v0.3.8
+# ComicBox v0.3.11
+
+## v0.3.11
+- Homepage display options are limited to 2:3 portrait covers, 1:1 square covers, and list view.
+- List/card layout switching rebuilds from the in-memory library index and does not trigger a NAS rescan.
+- CBX volume cards show display name, series, page count, archive type, and Tags.
+- The right-click menu always includes “打开作品网页”; it is enabled only when the CBX Web field contains a valid HTTP(S) URL.
+
+# ComicBox v0.3.10
 
 Windows CBZ comic reader and library manager.
 
@@ -100,3 +108,13 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 - CBX cards now display their actual file type instead of hard-coded `CBZ`; directory status labels use the neutral “本漫画” count.
 - SQLite failures are non-fatal to reading; existing JSON reading-progress storage remains the fallback.
 - NAS disconnect/reconnect, Windows GUI interaction, installer build, and filesystem-specific atomic rename behavior still require target-machine verification.
+
+
+## v0.3.10 — CBX metadata workflow and library card improvements
+- Metadata archive rewriting and SQLite catalog updates now run in a background QRunnable so the main window remains responsive during large CBX saves.
+- `manifest.json` `display_name` is derived from `CustomName` plus an optional `Number`, separated by one space (example: `爱丽儿 01`).
+- CBX volume cards show the indexed page count and expose a clickable “打开作品网页” link when `Web` contains an HTTP(S) URL.
+- Added library search across indexed archive paths and metadata JSON, covering title/name, characters, genres, and tags. Search results filter matching library folder cards.
+- Added home/series cover presentation ratios: 3:5 portrait, 2:3 portrait, and 1:1 square.
+- Added regression checks for derived display_name and SQLite metadata search.
+- Automated tests pass in the development environment; Windows GUI responsiveness, real NAS performance, and full library search coverage still require target-machine testing.

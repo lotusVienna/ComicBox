@@ -48,3 +48,15 @@ class ComicCatalog:
         p = Path(path); st = p.stat(); key = str(p.resolve())
         with self._connect() as db:
             db.execute("UPDATE comics SET last_page=?,updated_at=? WHERE path=? AND file_size=? AND mtime_ns=?", (max(0,int(page)),time.time(),key,st.st_size,st.st_mtime_ns))
+
+    def search_paths(self, query: str):
+        """Return indexed archive paths whose path or metadata contains query text."""
+        term = f"%{query.strip()}%"
+        if not query.strip():
+            return []
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT path FROM comics WHERE path LIKE ? OR metadata_json LIKE ?",
+                (term, term),
+            ).fetchall()
+        return [row[0] for row in rows]

@@ -175,6 +175,11 @@ def update_cbx_metadata(path: str | os.PathLike, metadata: dict) -> dict:
     for key, value in metadata.items():
         if key in allowed:
             manifest[key] = value
+    # display_name is a derived label: CustomName + optional volume/chapter number.
+    # Keep it separate from the archive filename and the Title/Series fields.
+    custom_name = str(manifest.get("custom_name") or "").strip()
+    number = str(manifest.get("number") or "").strip()
+    manifest["display_name"] = " ".join(part for part in (custom_name, number) if part)
     manifest["updated_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat()
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     backup = path.with_name(f".{path.name}.{uuid.uuid4().hex}.bak")

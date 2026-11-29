@@ -58,6 +58,9 @@ class CBXTests(unittest.TestCase):
             updated = update_cbx_metadata(target, {"title": "无职转生", "custom_name": "测试自定义名", "genres": ["奇幻", "冒险"]})
             self.assertEqual(updated["title"], "无职转生")
             self.assertEqual(updated["custom_name"], "测试自定义名")
+            self.assertEqual(updated["display_name"], "测试自定义名")
+            updated = update_cbx_metadata(target, {"custom_name": "爱丽儿", "number": "01"})
+            self.assertEqual(updated["display_name"], "爱丽儿 01")
             manifest, index = read_cbx(target)
             self.assertEqual(manifest["page_count"], 3)
             self.assertEqual(len(index["pages"]), 3)
@@ -75,6 +78,7 @@ class CBXTests(unittest.TestCase):
             self.assertEqual(len(cached["page_index"]["pages"]), 3)
             catalog.set_progress(target, 2)
             self.assertEqual(catalog.get(target)["last_page"], 2)
+            self.assertIn(str(target.resolve()), catalog.search_paths("sample"))
 
 
 if __name__ == "__main__":

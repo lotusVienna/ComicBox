@@ -1102,9 +1102,11 @@ class ComicReader(QMainWindow):
             QPushButton:pressed, QToolButton:pressed { background:#75400f; }
             #layoutCycleButton { background:#3a4655; border:1px solid #596779; padding:8px 14px; min-width:105px; font-weight:600; }
             #layoutCycleButton:hover { background:#465568; border-color:#8a9bb0; }
-            #homeHeaderWidget, #seriesHeaderWidget { background:#252a32; border:1px solid #343c48; border-radius:11px; }
-            QLineEdit { background:#171b21; border:1px solid #46505e; border-radius:7px; padding:8px 10px; selection-background-color:#75400f; }
-            QLineEdit:focus { border:1px solid #d07824; }
+            #homeHeaderWidget, #seriesHeaderWidget { background:#252b34; border:1px solid #3b4654; border-radius:12px; }
+            #homeHeaderWidget QPushButton, #seriesHeaderWidget QPushButton, #homeHeaderWidget QToolButton, #seriesHeaderWidget QToolButton { min-height:20px; padding:8px 13px; font-weight:600; }
+            #homeHeaderWidget QPushButton:hover, #seriesHeaderWidget QPushButton:hover, #homeHeaderWidget QToolButton:hover, #seriesHeaderWidget QToolButton:hover { background:#465365; border-color:#8292a7; }
+            QLineEdit { background:#171c23; border:1px solid #4b5869; border-radius:8px; padding:9px 11px; min-height:18px; selection-background-color:#75400f; }
+            QLineEdit:focus { border:1px solid #54aeea; background:#1b222b; }
             QListWidget { background:#171a1f; border:1px solid #343b45; border-radius:7px; padding:4px; }
             QScrollArea { background:transparent; }
             QScrollBar:vertical { background:#191d24; width:9px; margin:2px 1px 2px 1px; border:0; border-radius:4px; }
@@ -1203,6 +1205,7 @@ class ComicReader(QMainWindow):
             return
         menu = QMenu(self)
         open_action = menu.addAction("打开漫画")
+        edit_metadata_action = menu.addAction("编辑漫画信息…") if Path(path).suffix.lower() == ".cbx" else None
         reveal_action = menu.addAction("打开所在文件夹")
         copy_action = menu.addAction("复制文件路径")
         menu.addSeparator()
@@ -1220,6 +1223,8 @@ class ComicReader(QMainWindow):
         chosen = menu.exec(list_widget.mapToGlobal(position))
         if chosen == open_action:
             self._start_reading(path)
+        elif edit_metadata_action is not None and chosen == edit_metadata_action:
+            self._edit_cbx_metadata(path)
         elif chosen == reveal_action:
             try:
                 if sys.platform == "win32":
@@ -1415,7 +1420,7 @@ class ComicReader(QMainWindow):
         card.setStyleSheet("QFrame { background:#292e36; border:1px solid #39414c; border-radius:10px; } QFrame:hover { background:#343b46; border:1px solid #687587; }")
         layout = QHBoxLayout(card) if list_mode else QVBoxLayout(card)
         layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(12 if list_mode else 8)
+        layout.setSpacing(10 if list_mode else 4)
         image = QLabel()
         ratio = getattr(self, "_card_cover_ratio", (2, 3))
         cover_width = 82 if list_mode else 150
@@ -1436,10 +1441,12 @@ class ComicReader(QMainWindow):
             layout.addLayout(details, 1)
         name = QLabel(title)
         name.setWordWrap(True)
-        name.setAlignment((Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter) | Qt.AlignmentFlag.AlignTop)
-        name.setStyleSheet("font-size:13px;font-weight:600;border:0;background:transparent;")
+        name.setAlignment((Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter) | Qt.AlignmentFlag.AlignVCenter)
+        name.setStyleSheet("font-size:13px;font-weight:700;border:0;background:transparent;color:#f5f7fa;")
         if not list_mode:
-            name.setFixedHeight(38)
+            # Keep the title row compact; the previous 38px fixed row created
+            # an oversized visual gap before the series/page information.
+            name.setFixedHeight(23)
         details.addWidget(name)
         info_parts = []
         if series_name:
@@ -1466,7 +1473,7 @@ class ComicReader(QMainWindow):
             web_link = QLabel(f'<a href="{html.escape(str(web_url).strip(), quote=True)}">打开作品网页 ↗</a>')
             web_link.setOpenExternalLinks(True)
             web_link.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
-            web_link.setStyleSheet("font-size:11px;border:0;background:transparent;color:#65b8ff;")
+            web_link.setStyleSheet("font-size:12px;font-weight:600;border:0;background:transparent;color:#39b9ff;text-decoration:underline;")
             web_link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
             details.addWidget(web_link)
         elif subtitle and not archive_type:
@@ -1489,14 +1496,20 @@ class ComicReader(QMainWindow):
         return card
 
     def _entry_context_menu(self, target: str, global_pos):
-        """Context actions for a folder/card. Archive metadata editing is intentionally absent."""
+        """Context actions for folders and comic archives."""
         path = Path(target).resolve()
-        folder = str(path if path.is_dir() else path.parent)
         menu = QMenu(self)
+        edit_metadata = None
+        if path.is_file() and path.suffix.lower() == ".cbx":
+            edit_metadata = menu.addAction("编辑漫画信息…")
+            menu.addSeparator()
+        folder = str(path if path.is_dir() else path.parent)
         search = menu.addAction("搜索封面…")
         upload = menu.addAction("手动上传封面…")
         chosen = menu.exec(global_pos)
-        if chosen == search:
+        if edit_metadata is not None and chosen == edit_metadata:
+            self._edit_cbx_metadata(str(path))
+        elif chosen == search:
             self._search_cover(folder)
         elif chosen == upload:
             self._upload_cover(folder)
@@ -1512,8 +1525,21 @@ class ComicReader(QMainWindow):
 
         dialog = QDialog(self)
         dialog.setWindowTitle(f"编辑漫画信息 - {path.name}")
-        dialog.resize(560, 680)
+        dialog.resize(620, 720)
+        dialog.setMinimumWidth(580)
+        dialog.setStyleSheet("""
+            QDialog { background:#20252d; }
+            QLabel { color:#dce2ea; }
+            QLineEdit, QComboBox, QDateEdit { background:#171c23; border:1px solid #465363; border-radius:6px; padding:7px 9px; min-height:20px; }
+            QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border:1px solid #55b8f2; }
+            QPushButton { min-width:82px; padding:8px 14px; }
+            QDialogButtonBox { button-layout:2; }
+        """)
         form = QFormLayout(dialog)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(9)
+        form.setContentsMargins(20, 18, 20, 18)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         fields = {}
         definitions = [
             ("title", "Title / 漫画名称", "text"),

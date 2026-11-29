@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PySide6.QtCore import QObject, QIODevice, QLocalSocket, QLocalServer
+from PySide6.QtCore import QObject, QIODevice
+from PySide6.QtNetwork import QLocalSocket, QLocalServer
 
 
 class SingleInstanceGuard(QObject):

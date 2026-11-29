@@ -23,7 +23,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
+    QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget,
@@ -747,7 +747,7 @@ class ComicReader(QMainWindow):
         home_root.setSpacing(0)
         self.home_sidebar = QWidget()
         self.home_sidebar.setMinimumWidth(150)
-        self.home_sidebar.setMaximumWidth(420)
+        self.home_sidebar.setMaximumWidth(520)
         self.home_sidebar.setStyleSheet("background:#191d24;border-right:1px solid #303743;")
         side_layout = QVBoxLayout(self.home_sidebar)
         side_layout.setContentsMargins(16, 20, 16, 16)
@@ -778,6 +778,10 @@ class ComicReader(QMainWindow):
         self.recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.recent_cbz_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
+        self.recent_cbz_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.recent_cbz_list.customContextMenuRequested.connect(
+            lambda pos, widget=self.recent_cbz_list: self._recent_item_context_menu(widget, pos)
+        )
         recent_list_style = "QListWidget{background:transparent;border:0;padding:2px;} QListWidget::item{padding:9px 10px;border-radius:7px;} QListWidget::item:hover{background:#303640;} QListWidget::item:selected{background:#75400f;}"
         self.recent_cbz_list.setStyleSheet(recent_list_style)
         side_layout.addWidget(self.recent_cbz_list, 1)
@@ -791,7 +795,9 @@ class ComicReader(QMainWindow):
         home_layout = QVBoxLayout(home_main)
         home_layout.setContentsMargins(24, 20, 24, 18)
         home_layout.setSpacing(14)
-        home_header = QHBoxLayout()
+        self.home_header_widget = QWidget()
+        home_header = QHBoxLayout(self.home_header_widget)
+        home_header.setContentsMargins(0, 0, 0, 0)
         heading_box = QVBoxLayout()
         heading = QLabel("漫画库")
         heading.setStyleSheet("font-size:25px;font-weight:700;color:#f5f6f8;")
@@ -824,7 +830,7 @@ class ComicReader(QMainWindow):
         self.home_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.home_settings_button.setMenu(self._create_settings_menu())
         home_header.addWidget(self.home_settings_button)
-        home_layout.addLayout(home_header)
+        home_layout.addWidget(self.home_header_widget)
         self.home_scroll = QScrollArea()
         self.home_scroll.setWidgetResizable(True)
         self.home_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -838,13 +844,14 @@ class ComicReader(QMainWindow):
         home_layout.addWidget(self.home_scroll, 1)
         self.home_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.home_splitter.setObjectName("homeSidebarSplitter")
-        self.home_splitter.setHandleWidth(6)
+        self.home_splitter.setHandleWidth(8)
         self.home_splitter.setChildrenCollapsible(False)
+        self.home_splitter.setOpaqueResize(True)
         self.home_splitter.addWidget(self.home_sidebar)
         self.home_splitter.addWidget(home_main)
         self.home_splitter.setStretchFactor(0, 0)
         self.home_splitter.setStretchFactor(1, 1)
-        self.home_splitter.setStyleSheet("QSplitter::handle{background:#303743;} QSplitter::handle:hover{background:#8b5a2b;}")
+        self.home_splitter.setStyleSheet("QSplitter::handle{background:#3a424e;} QSplitter::handle:hover{background:#d07824;}")
         home_root.addWidget(self.home_splitter, 1)
         self.stack.addWidget(self.home_page)
 
@@ -887,13 +894,19 @@ class ComicReader(QMainWindow):
         self.series_recent_cbz_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.series_recent_cbz_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.series_recent_cbz_list.itemClicked.connect(lambda item: self.open_cbz(item.data(Qt.ItemDataRole.UserRole)))
+        self.series_recent_cbz_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.series_recent_cbz_list.customContextMenuRequested.connect(
+            lambda pos, widget=self.series_recent_cbz_list: self._recent_item_context_menu(widget, pos)
+        )
         self.series_recent_cbz_list.setStyleSheet(recent_list_style)
         series_nav_layout.addWidget(self.series_recent_cbz_list, 1)
         series_main = QWidget()
         series_layout = QVBoxLayout(series_main)
         series_layout.setContentsMargins(24, 18, 24, 22)
         series_layout.setSpacing(16)
-        series_header = QHBoxLayout()
+        self.series_header_widget = QWidget()
+        series_header = QHBoxLayout(self.series_header_widget)
+        series_header.setContentsMargins(0, 0, 0, 0)
         self.back_home_button = QPushButton("← 返回")
         self.back_home_button.clicked.connect(self._go_back)
         series_header.addWidget(self.back_home_button)
@@ -908,7 +921,7 @@ class ComicReader(QMainWindow):
         self.series_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.series_settings_button.setMenu(self._create_settings_menu())
         series_header.addWidget(self.series_settings_button)
-        series_layout.addLayout(series_header)
+        series_layout.addWidget(self.series_header_widget)
         self.series_cover_label = QLabel()
         self.series_cover_label.setVisible(False)
         series_layout.addWidget(self.series_cover_label)
@@ -933,13 +946,14 @@ class ComicReader(QMainWindow):
         series_layout.addWidget(self.series_splitter, 1)
         self.series_page_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.series_page_splitter.setObjectName("seriesSidebarSplitter")
-        self.series_page_splitter.setHandleWidth(6)
+        self.series_page_splitter.setHandleWidth(8)
+        self.series_page_splitter.setOpaqueResize(True)
         self.series_page_splitter.setChildrenCollapsible(False)
         self.series_page_splitter.addWidget(self.series_sidebar)
         self.series_page_splitter.addWidget(series_main)
         self.series_page_splitter.setStretchFactor(0, 0)
         self.series_page_splitter.setStretchFactor(1, 1)
-        self.series_page_splitter.setStyleSheet("QSplitter::handle{background:#303743;} QSplitter::handle:hover{background:#8b5a2b;}")
+        self.series_page_splitter.setStyleSheet("QSplitter::handle{background:#3a424e;} QSplitter::handle:hover{background:#d07824;}")
         series_root.addWidget(self.series_page_splitter, 1)
         self._series_sidebar_collapsed = False
         self.stack.addWidget(self.series_page)
@@ -1081,6 +1095,9 @@ class ComicReader(QMainWindow):
             QMenu::item:selected { background:#3d4653; }
         """)
         self.stack.setCurrentWidget(self.home_page)
+        self._top_toolbar_visible = self._library_data.get("top_toolbar_visible", True) is not False
+        for widget in (self.home_header_widget, self.series_header_widget, self.reader_header):
+            widget.setVisible(self._top_toolbar_visible)
 
     def _create_settings_menu(self):
         menu = QMenu(self)
@@ -1139,6 +1156,51 @@ class ComicReader(QMainWindow):
         self._series_record()["mode"] = mode
         self._save_library_data()
         self.status.setText("阅读模式：" + ("连续阅读" if mode == "continuous" else "独立阅读"))
+
+    def _toggle_top_toolbar(self):
+        visible = not bool(getattr(self, "_top_toolbar_visible", True))
+        self._top_toolbar_visible = visible
+        for widget_name in ("home_header_widget", "series_header_widget", "reader_header"):
+            widget = getattr(self, widget_name, None)
+            if widget is not None:
+                widget.setVisible(visible)
+        self._library_data["top_toolbar_visible"] = visible
+        self._save_library_data()
+
+    def _recent_item_context_menu(self, list_widget: QListWidget, position):
+        item = list_widget.itemAt(position)
+        if item is None:
+            return
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if not path:
+            return
+        menu = QMenu(self)
+        open_action = menu.addAction("打开漫画")
+        reveal_action = menu.addAction("在资源管理器中显示")
+        copy_action = menu.addAction("复制文件路径")
+        menu.addSeparator()
+        remove_action = menu.addAction("从最近添加中移除")
+        chosen = menu.exec(list_widget.mapToGlobal(position))
+        if chosen == open_action:
+            self.open_cbz(path)
+        elif chosen == reveal_action:
+            try:
+                import subprocess
+                subprocess.Popen(["explorer.exe", "/select,", os.path.normpath(path)])
+            except Exception as exc:
+                QMessageBox.warning(self, "无法打开资源管理器", str(exc))
+        elif chosen == copy_action:
+            QApplication.clipboard().setText(str(path))
+            self.status.setText("已复制文件路径")
+        elif chosen == remove_action:
+            for target in (self.recent_cbz_list, getattr(self, "series_recent_cbz_list", None)):
+                if target is None:
+                    continue
+                for row in range(target.count() - 1, -1, -1):
+                    if target.item(row).data(Qt.ItemDataRole.UserRole) == path:
+                        target.takeItem(row)
+            self._recent = [value for value in self._recent if value != path]
+            self._save_recent()
 
     def _toggle_sidebar(self):
         self._sidebar_collapsed = not self._sidebar_collapsed
@@ -2022,7 +2084,7 @@ class ComicReader(QMainWindow):
     def _build_navigation_shortcuts(self):
         defaults = {
             "back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H",
-            "fullscreen": "F11",
+            "toolbar": "Ctrl+D", "fullscreen": "F11",
         }
         saved = self._library_data.get("shortcuts", {})
         for old_action in self._shortcut_actions.values():
@@ -2034,7 +2096,7 @@ class ComicReader(QMainWindow):
             action = QAction(self)
             if sequence:
                 action.setShortcut(QKeySequence(sequence))
-            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
             action.triggered.connect(lambda checked=False, name=key: self._handle_shortcut(name))
             self.addAction(action)
             self._shortcut_actions[key] = action
@@ -2059,10 +2121,16 @@ class ComicReader(QMainWindow):
             self._go_back()
         elif name == "home":
             self._show_home()
-        elif name == "sidebar" and self.stack.currentWidget() == self.reader_page:
-            self._toggle_sidebar()
-        elif name == "sidebar" and self.stack.currentWidget() == self.series_page:
-            self._toggle_series_sidebar()
+        elif name == "sidebar":
+            current = self.stack.currentWidget()
+            if current == self.reader_page:
+                self._toggle_sidebar()
+            elif current == self.series_page:
+                self._toggle_series_sidebar()
+            elif current == self.home_page:
+                self.home_sidebar.setVisible(not self.home_sidebar.isVisible())
+        elif name == "toolbar":
+            self._toggle_top_toolbar()
         elif name == "fullscreen" and self.stack.currentWidget() == self.reader_page:
             self.toggle_fullscreen()
         elif name == "faster":
@@ -2075,8 +2143,8 @@ class ComicReader(QMainWindow):
         dialog.setWindowTitle("快捷键设置")
         form = QFormLayout(dialog)
         labels = {"back": "返回上一个界面", "home": "返回首页", "sidebar": "隐藏 / 显示左侧列表",
-                  "fullscreen": "全屏 / 退出全屏"}
-        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "fullscreen": "F11"}
+                  "toolbar": "隐藏 / 显示顶部工具栏", "fullscreen": "全屏 / 退出全屏"}
+        defaults = {"back": "Backspace", "home": "Ctrl+B", "sidebar": "Ctrl+H", "toolbar": "Ctrl+D", "fullscreen": "F11"}
         edits = {}
         for key, label in labels.items():
             edit = QKeySequenceEdit(self._shortcut_actions[key].shortcut(), dialog)

@@ -1,4 +1,11 @@
-# ComicBox v0.3.11
+# ComicBox v0.3.13
+
+## v0.3.13
+- Added Ctrl+D to hide/show the top toolbar; the preference is saved and restored on next launch.
+- Added Ctrl+D to the configurable shortcut settings dialog.
+- Fixed Ctrl+H shortcut routing by using application-wide shortcut context; it toggles the left navigation/sidebar on Home, Series, and Reader pages.
+- Added right-click actions to both Recent Added lists: open comic, reveal in Explorer, copy path, and remove from Recent Added (without deleting the archive).
+- Made Home and Series navigation sidebars resizable with a clearer splitter handle; widths persist between launches.
 
 ## v0.3.11
 - Homepage display options are limited to 2:3 portrait covers, 1:1 square covers, and list view.

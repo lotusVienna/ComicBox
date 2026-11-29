@@ -272,12 +272,50 @@ class LibraryScanWorker(QRunnable):
         if not record:
             record = next((value for old_key, value in self.series_data.items()
                            if series_path_key(old_key) == key and isinstance(value, dict)), {})
+        # 1) A user-selected/uploaded/online cover is authoritative and must
+        # survive every library refresh. Resolve old metadata keys by the same
+        # canonical path function used by the UI.
         saved = record.get('cover') if isinstance(record, dict) else None
         if saved and Path(saved).is_file():
             try:
                 return Path(saved).read_bytes()
             except OSError:
                 pass
+
+        # 2) Discover a likely series cover stored directly in the series
+        # folder (e.g. "爱丽儿_cover.webp"). Do not choose numbered page files.
+        try:
+            folder_path = Path(folder)
+            if folder_path.is_dir():
+                folder_name = folder_path.name.casefold()
+                candidates = [p for p in folder_path.iterdir()
+                              if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+                              and not p.name.startswith('.')]
+                def cover_rank(path: Path):
+                    stem = path.stem.casefold()
+                    normalized = re.sub(r'[\s_-]+', '', stem)
+                    series = re.sub(r'[\s_-]+', '', folder_name)
+                    if normalized in {'cover', 'folder', 'poster', 'front', 'seriescover'}:
+                        return (0, natural_key(path.name))
+                    if normalized in {series + 'cover', series + '封面', series}:
+                        return (1, natural_key(path.name))
+                    if any(token in normalized for token in ('cover', 'poster', '封面')):
+                        return (2, natural_key(path.name))
+                    return (99, natural_key(path.name))
+                candidates.sort(key=cover_rank)
+                for candidate in candidates:
+                    if cover_rank(candidate)[0] < 99:
+                        try:
+                            raw = candidate.read_bytes()
+                            with Image.open(io.BytesIO(raw)) as check:
+                                check.verify()
+                            return raw
+                        except Exception:
+                            continue
+        except OSError:
+            pass
+
+        # 3) Fall back to a cover extracted from the first comic archive.
         if not cbz_files:
             return None
         archive_path = cbz_files[0]
@@ -1967,6 +2005,9 @@ class ComicReader(QMainWindow):
         if generation != self._library_scan_generation:
             return
         card = self._library_cards.get(folder)
+        if card is None:
+            card = next((value for key, value in self._library_cards.items()
+                         if series_path_key(key) == series_path_key(folder)), None)
         if card is None or not raw:
             return
         image = QImage()
@@ -2565,22 +2606,31 @@ class ComicReader(QMainWindow):
         if not path:
             return
         try:
-            # Decode and normalize the upload to PNG. This avoids cases where a
-            # copied WebP/BMP or malformed extension is not decoded by the card
-            # renderer on the target Windows installation.
+            # Keep the original image format and place the cover beside the
+            # series archives using the stable naming convention:
+            # <series folder name>_cover.<original extension>.
+            source_path = Path(path)
+            suffix = source_path.suffix.lower()
+            if suffix not in IMAGE_EXTENSIONS:
+                raise ValueError("不支持该图片格式。请使用 JPG、PNG、WebP、BMP 或 GIF。")
             pixmap = QPixmap()
-            if not pixmap.load(path) or pixmap.isNull():
+            if not pixmap.load(str(source_path)) or pixmap.isNull():
                 raise ValueError("所选文件不是可读取的图片，或图片文件已损坏。")
-            cover_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "covers"
-            cover_dir.mkdir(parents=True, exist_ok=True)
-            cover_name = hashlib.sha256(os.path.normcase(target_folder).encode("utf-8")).hexdigest() + ".png"
-            cover_path = cover_dir / cover_name
-            if not pixmap.save(str(cover_path), "PNG"):
-                raise OSError("无法将封面保存为 PNG。请检查 ComicBox 配置目录的写入权限。")
-            # Verify the persisted image before changing library metadata.
+            cover_path = Path(target_folder) / f"{Path(target_folder).name}_cover{suffix}"
+            # Write through a temporary file so an interrupted copy cannot
+            # leave a partially written series cover.
+            temp_path = cover_path.with_name(cover_path.name + ".tmp")
+            try:
+                temp_path.write_bytes(source_path.read_bytes())
+                verified = QPixmap(str(temp_path))
+                if verified.isNull():
+                    raise OSError("封面复制后重新读取验证失败。")
+                temp_path.replace(cover_path)
+            finally:
+                temp_path.unlink(missing_ok=True)
             verified = QPixmap(str(cover_path))
             if verified.isNull():
-                raise OSError("封面已保存，但重新读取验证失败。")
+                raise OSError("封面已放入系列文件夹，但重新读取验证失败。")
             series_data = self._library_data.setdefault("series", {})
             # Migrate any older spelling/casing of the same path to the canonical key.
             record = {}
@@ -2591,6 +2641,17 @@ class ComicReader(QMainWindow):
             record["cover_source"] = "upload"
             series_data[target_folder] = record
             self._save_library_data()
+
+            # The series folder now owns the cover. Remove the user's selected
+            # source file only after the destination and library metadata are
+            # safely written. Never delete the destination when it was selected
+            # as the source itself.
+            try:
+                same_file = os.path.normcase(str(source_path.resolve())) == os.path.normcase(str(cover_path.resolve()))
+            except OSError:
+                same_file = source_path == cover_path
+            if not same_file:
+                source_path.unlink()
 
             # Update the visible Home card immediately; the next scan reads the
             # canonical metadata key and keeps the selected local image.

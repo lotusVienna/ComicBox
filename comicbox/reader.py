@@ -42,6 +42,11 @@ def natural_key(value: str):
             for part in re.split(r"(\d+)", value)]
 
 
+def series_path_key(value: str | Path) -> str:
+    """Return one stable key for series metadata across Windows path casing."""
+    return os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(value))))
+
+
 class PackSignals(QObject):
     progress = Signal(int, int, str)
     finished = Signal(str, str)
@@ -260,7 +265,13 @@ class LibraryScanWorker(QRunnable):
         return preferred[0] if preferred else names[0]
 
     def _cover(self, folder: str, cbz_files: list[str]):
-        record = self.series_data.get(str(Path(folder).resolve()), {})
+        key = series_path_key(folder)
+        record = self.series_data.get(key, {})
+        if not isinstance(record, dict):
+            record = {}
+        if not record:
+            record = next((value for old_key, value in self.series_data.items()
+                           if series_path_key(old_key) == key and isinstance(value, dict)), {})
         saved = record.get('cover') if isinstance(record, dict) else None
         if saved and Path(saved).is_file():
             try:
@@ -1370,7 +1381,12 @@ class ComicReader(QMainWindow):
                 widget.deleteLater()
 
     def _series_cover_pixmap(self, folder: str, size: QSize = QSize(150, 205)):
-        record = self._library_data.get("series", {}).get(str(Path(folder).resolve()), {})
+        series_data = self._library_data.get("series", {})
+        key = series_path_key(folder)
+        record = series_data.get(key, {})
+        if not isinstance(record, dict) or not record:
+            record = next((value for old_key, value in series_data.items()
+                           if series_path_key(old_key) == key and isinstance(value, dict)), {})
         cover = record.get("cover") if isinstance(record, dict) else None
         if cover and Path(cover).is_file():
             pix = QPixmap(cover)
@@ -2273,7 +2289,7 @@ class ComicReader(QMainWindow):
         # ignored while the dedicated Reader page is active.
         refresh_action = QAction("刷新漫画库", self)
         refresh_action.setShortcut(QKeySequence(Qt.Key.Key_F5))
-        refresh_action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        refresh_action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
         refresh_action.triggered.connect(self._refresh_from_f5)
         self.addAction(refresh_action)
         self._refresh_shortcut_action = refresh_action
@@ -2291,7 +2307,7 @@ class ComicReader(QMainWindow):
             self.addAction(action)
 
     def _refresh_from_f5(self):
-        if self._standalone_mode or self.stack.currentWidget() == self.reader_page:
+        if self._standalone_mode or self.stack.currentWidget() not in (self.home_page, self.series_page):
             return
         self._refresh_recent()
 
@@ -2541,7 +2557,7 @@ class ComicReader(QMainWindow):
         dialog.exec()
 
     def _upload_cover(self, target: str | None = None):
-        target_folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
+        target_folder = series_path_key(target or self.series_root) if (target or self.series_root) else None
         if not target_folder or not Path(target_folder).is_dir():
             QMessageBox.information(self, "上传封面", "请先在漫画库中选择一个有效的系列文件夹。")
             return
@@ -2565,15 +2581,21 @@ class ComicReader(QMainWindow):
             verified = QPixmap(str(cover_path))
             if verified.isNull():
                 raise OSError("封面已保存，但重新读取验证失败。")
-            record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
+            series_data = self._library_data.setdefault("series", {})
+            # Migrate any older spelling/casing of the same path to the canonical key.
+            record = {}
+            for old_key in list(series_data):
+                if series_path_key(old_key) == target_folder:
+                    record.update(series_data.pop(old_key) if isinstance(series_data[old_key], dict) else {})
             record["cover"] = str(cover_path)
             record["cover_source"] = "upload"
+            series_data[target_folder] = record
             self._save_library_data()
 
-            # Update an already visible Home card immediately; the subsequent
-            # explicit index refresh also reloads the same saved cover in worker.
+            # Update the visible Home card immediately; the next scan reads the
+            # canonical metadata key and keeps the selected local image.
             card = next((value for key, value in self._library_cards.items()
-                         if os.path.normcase(str(Path(key).resolve())) == os.path.normcase(target_folder)), None)
+                         if series_path_key(key) == target_folder), None)
             if card is not None and hasattr(card, "_cover_label"):
                 card._cover_label.setPixmap(verified.scaled(
                     card._cover_label.size(), Qt.AspectRatioMode.KeepAspectRatio,

@@ -1,6 +1,10 @@
-# ComicBox v0.3.13
+# ComicBox v0.3.14
 
-## v0.3.13 — Toolbar placement and navigation refinements
+## v0.3.14 — 漫画打包格式选择与菜单精简
+
+- 图片文件夹可打包为 CBX（默认，ComicBox 原生格式）或 CBZ。
+- 设置菜单隐藏幻灯片自动翻页设置入口，阅读器中的幻灯片功能保留。
+
 - Removed the extra application-wide toolbar row that caused Refresh to appear above the page controls.
 - Home toolbar order is Search → Cover layout → Refresh → Add Directory → Settings.
 - Series toolbar places Refresh immediately after the cover-layout control; it refreshes the library index without adding a separate top row.
@@ -8,9 +12,9 @@
 - Removed the unrequested Ctrl+D toolbar-visibility shortcut; Ctrl+H sidebar behavior and other existing shortcuts remain.
 - Kept the hidden vertical scrollbars with native mouse-wheel scrolling and retained removal of the four unused settings actions.
 
-# ComicBox v0.3.13
+# ComicBox v0.3.14
 
-## v0.3.13
+## v0.3.14
 - Added Ctrl+D to hide/show the top toolbar; the preference is saved and restored on next launch.
 - Added Ctrl+D to the configurable shortcut settings dialog.
 - Fixed Ctrl+H shortcut routing by using application-wide shortcut context; it toggles the left navigation/sidebar on Home, Series, and Reader pages.

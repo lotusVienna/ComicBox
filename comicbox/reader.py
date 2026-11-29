@@ -10,6 +10,7 @@ import sys
 import threading
 import webbrowser
 import zipfile
+import uuid
 from collections import OrderedDict
 from pathlib import Path
 
@@ -47,11 +48,12 @@ class PackSignals(QObject):
 
 
 class ImageFolderPackWorker(QRunnable):
-    """Create a fast-to-open CBZ using naturally ordered, already-compressed images."""
-    def __init__(self, folder: str, output: str):
+    """Pack an image folder as CBZ or native CBX, preserving natural page order."""
+    def __init__(self, folder: str, output: str, output_format: str = "CBX"):
         super().__init__()
         self.folder = Path(folder)
         self.output = Path(output)
+        self.output_format = output_format.upper()
         self.cancel_event = threading.Event()
         self.signals = PackSignals()
 
@@ -69,10 +71,19 @@ class ImageFolderPackWorker(QRunnable):
             files.sort(key=lambda p: natural_key(p.relative_to(self.folder).as_posix()))
             if not files:
                 raise RuntimeError("所选文件夹及其子文件夹中没有可打包的图片。")
+            if self.output_format not in {"CBX", "CBZ"}:
+                raise ValueError("不支持的漫画格式。")
+            if self.output.exists():
+                raise FileExistsError(f"目标文件已存在，不会覆盖：{self.output}")
             self.output.parent.mkdir(parents=True, exist_ok=True)
-            temp_output = self.output.with_name(self.output.name + ".tmp")
+            temp_output = self.output.with_name(f".{self.output.stem}.{uuid.uuid4().hex}.tmp{self.output.suffix}")
+            temp_cbz = None
             try:
-                with zipfile.ZipFile(temp_output, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+                archive_target = temp_output
+                if self.output_format == "CBX":
+                    temp_cbz = self.output.with_name(f".{self.output.stem}.{uuid.uuid4().hex}.source.cbz")
+                    archive_target = temp_cbz
+                with zipfile.ZipFile(archive_target, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
                     for index, image_path in enumerate(files, 1):
                         if self.cancel_event.is_set():
                             raise InterruptedError("已取消打包。")
@@ -81,13 +92,22 @@ class ImageFolderPackWorker(QRunnable):
                         self.signals.progress.emit(index, len(files), image_path.name)
                 if self.cancel_event.is_set():
                     raise InterruptedError("已取消打包。")
+                if self.output_format == "CBX":
+                    converted = convert_cbz_to_cbx(temp_cbz, replace_source=False)
+                    try:
+                        if self.cancel_event.is_set():
+                            raise InterruptedError("已取消打包。")
+                        os.replace(converted, temp_output)
+                    finally:
+                        converted.unlink(missing_ok=True)
                 os.replace(temp_output, self.output)
             finally:
-                try:
-                    if temp_output.exists():
-                        temp_output.unlink()
-                except OSError:
-                    pass
+                for temporary in (temp_output, temp_cbz):
+                    if temporary is not None:
+                        try:
+                            temporary.unlink(missing_ok=True)
+                        except OSError:
+                            pass
             self.signals.finished.emit(str(self.output), "")
         except Exception as exc:
             self.signals.finished.emit("", str(exc))
@@ -1144,8 +1164,8 @@ class ComicReader(QMainWindow):
         menu = QMenu(self)
         add_series = menu.addAction("添加系列文件夹…")
         add_series.triggered.connect(self.open_folder_dialog)
-        pack_images = menu.addAction("将图片文件夹打包为 CBZ…")
-        pack_images.triggered.connect(self.pack_image_folder_to_cbz)
+        pack_images = menu.addAction("将图片文件夹打包成漫画…")
+        pack_images.triggered.connect(self.pack_image_folder_as_comic)
         convert_cbx = menu.addAction("将 CBZ 转换为 CBX 原生格式…")
         convert_cbx.triggered.connect(self.convert_cbz_to_cbx_dialog)
         menu.addSeparator()
@@ -1161,8 +1181,6 @@ class ComicReader(QMainWindow):
         independent = mode_menu.addAction("独立阅读（读完返回系列）")
         continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
         independent.triggered.connect(lambda: self._set_series_mode("independent"))
-        slideshow = menu.addAction("幻灯片自动翻页设置…")
-        slideshow.triggered.connect(self._configure_slideshow)
         shortcuts = menu.addAction("快捷键设置…")
         shortcuts.triggered.connect(self._configure_shortcuts)
         menu.addSeparator()
@@ -2641,28 +2659,41 @@ class ComicReader(QMainWindow):
         self._save_recent()
         self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本漫画 / {len(visible_children)} 个子目录")
 
-    def pack_image_folder_to_cbz(self):
+    def pack_image_folder_as_comic(self):
+        formats = ["CBX（ComicBox 原生格式，推荐）", "CBZ（通用漫画压缩格式）"]
+        selected, accepted = QInputDialog.getItem(
+            self, "选择漫画格式", "打包格式（默认 CBX 原生格式）:", formats, 0, False
+        )
+        if not accepted:
+            return
+        output_format = "CBX" if selected.startswith("CBX") else "CBZ"
         folder = QFileDialog.getExistingDirectory(self, "选择要打包的图片文件夹", "")
         if not folder:
             return
         folder_path = Path(folder)
-        suggested = str(folder_path.parent / f"{folder_path.name}.cbz")
+        suffix = ".cbx" if output_format == "CBX" else ".cbz"
+        suggested = str(folder_path.parent / f"{folder_path.name}{suffix}")
+        file_filter = "CBX 漫画（*.cbx）" if output_format == "CBX" else "CBZ 漫画（*.cbz）"
         output, _ = QFileDialog.getSaveFileName(
-            self, "保存 CBZ 文件", suggested, "CBZ 漫画 (*.cbz)"
+            self, "保存漫画文件", suggested, file_filter
         )
         if not output:
             return
-        if not output.lower().endswith(".cbz"):
-            output += ".cbz"
-        if Path(output).resolve() == folder_path.resolve():
+        if not output.lower().endswith(suffix):
+            output += suffix
+        output_path = Path(output)
+        if output_path.exists():
+            QMessageBox.warning(self, "无法打包", f"目标文件已存在，为防止覆盖不会执行：\n{output_path}")
+            return
+        if output_path.resolve() == folder_path.resolve():
             QMessageBox.warning(self, "无法打包", "输出文件不能是图片文件夹本身。")
             return
 
-        progress = QProgressDialog("正在整理图片并创建 CBZ…", "取消", 0, 0, self)
-        progress.setWindowTitle("打包 CBZ")
+        progress = QProgressDialog(f"正在整理图片并创建 {output_format} 漫画…", "取消", 0, 0, self)
+        progress.setWindowTitle(f"打包 {output_format} 漫画")
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
-        worker = ImageFolderPackWorker(str(folder_path), output)
+        worker = ImageFolderPackWorker(str(folder_path), str(output_path), output_format)
         worker.signals.progress.connect(
             lambda current, total, name: self._update_pack_progress(progress, current, total, name)
         )
@@ -2686,15 +2717,16 @@ class ComicReader(QMainWindow):
         self._active_pack_progress = None
         if error:
             if error != "已取消打包。":
-                QMessageBox.warning(self, "CBZ 打包失败", error)
+                QMessageBox.warning(self, "漫画打包失败", error)
             else:
-                self.status.setText("已取消 CBZ 打包")
+                self.status.setText("已取消漫画打包")
             return
         size_mb = Path(output).stat().st_size / (1024 * 1024)
-        self.status.setText(f"CBZ 打包完成：{Path(output).name}")
+        output_format = Path(output).suffix.upper().lstrip(".")
+        self.status.setText(f"漫画打包完成：{Path(output).name}")
         QMessageBox.information(
             self, "打包完成",
-            f"已创建 CBZ：\n{output}\n\n文件大小：{size_mb:.2f} MB\n\n图片按自然顺序排列，并采用 ZIP 存储模式，避免对 JPEG/PNG 等已压缩图片重复压缩，以减少打包和打开时的 CPU 开销。"
+            f"已创建 {output_format} 漫画：\n{output}\n\n文件大小：{size_mb:.2f} MB\n\n图片按自然顺序排列。CBX 文件包含 ComicBox 原生索引、元数据和封面；CBZ 使用 ZIP 存储模式，避免对已压缩图片重复压缩。"
         )
 
     def convert_cbz_to_cbx_dialog(self):

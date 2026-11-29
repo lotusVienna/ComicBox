@@ -1189,14 +1189,11 @@ class ComicReader(QMainWindow):
         fullscreen = menu.addAction("全屏 / 退出全屏")
         fullscreen.triggered.connect(self.toggle_fullscreen)
         menu.addSeparator()
-        update = menu.addAction("检查更新")
+        update = menu.addAction(f"检查更新    ·    v{VERSION}")
         update.triggered.connect(lambda: self.check_update_button.click())
         menu.addSeparator()
         initialize = menu.addAction("初始化数据（清空列表）…")
         initialize.triggered.connect(self._initialize_library)
-        menu.addSeparator()
-        version_action = menu.addAction(f"ComicBox v{VERSION}")
-        version_action.setEnabled(False)
         return menu
 
     def _set_series_mode(self, mode: str):
@@ -2272,6 +2269,14 @@ class ComicReader(QMainWindow):
             action.triggered.connect(lambda checked=False, name=key: self._handle_shortcut(name))
             self.addAction(action)
             self._shortcut_actions[key] = action
+        # F5 refreshes the library from Home or Series, but is deliberately
+        # ignored while the dedicated Reader page is active.
+        refresh_action = QAction("刷新漫画库", self)
+        refresh_action.setShortcut(QKeySequence(Qt.Key.Key_F5))
+        refresh_action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        refresh_action.triggered.connect(self._refresh_from_f5)
+        self.addAction(refresh_action)
+        self._refresh_shortcut_action = refresh_action
         # Use QKeyCombination instead of casting KeyboardModifier to int.
         # WindowShortcut keeps keypad controls available from child widgets.
         for key, delta in ((Qt.Key.Key_Plus, +1), (Qt.Key.Key_Minus, -1)):
@@ -2284,6 +2289,11 @@ class ComicReader(QMainWindow):
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             action.triggered.connect(callback)
             self.addAction(action)
+
+    def _refresh_from_f5(self):
+        if self._standalone_mode or self.stack.currentWidget() == self.reader_page:
+            return
+        self._refresh_recent()
 
     def _handle_shortcut(self, name: str):
         focus = self.focusWidget()
@@ -2532,25 +2542,45 @@ class ComicReader(QMainWindow):
 
     def _upload_cover(self, target: str | None = None):
         target_folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
-        if not target_folder:
-            QMessageBox.information(self, "上传封面", "请先选择一个系列文件夹。")
+        if not target_folder or not Path(target_folder).is_dir():
+            QMessageBox.information(self, "上传封面", "请先在漫画库中选择一个有效的系列文件夹。")
             return
         path, _ = QFileDialog.getOpenFileName(self, "选择系列封面", "", "图片 (*.jpg *.jpeg *.png *.webp *.bmp)")
         if not path:
             return
         try:
-            from shutil import copy2
+            # Decode and normalize the upload to PNG. This avoids cases where a
+            # copied WebP/BMP or malformed extension is not decoded by the card
+            # renderer on the target Windows installation.
+            pixmap = QPixmap()
+            if not pixmap.load(path) or pixmap.isNull():
+                raise ValueError("所选文件不是可读取的图片，或图片文件已损坏。")
             cover_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "ComicBox" / "covers"
             cover_dir.mkdir(parents=True, exist_ok=True)
-            target = cover_dir / (hashlib.sha256(target_folder.encode("utf-8")).hexdigest() + Path(path).suffix.lower())
-            copy2(path, target)
+            cover_name = hashlib.sha256(os.path.normcase(target_folder).encode("utf-8")).hexdigest() + ".png"
+            cover_path = cover_dir / cover_name
+            if not pixmap.save(str(cover_path), "PNG"):
+                raise OSError("无法将封面保存为 PNG。请检查 ComicBox 配置目录的写入权限。")
+            # Verify the persisted image before changing library metadata.
+            verified = QPixmap(str(cover_path))
+            if verified.isNull():
+                raise OSError("封面已保存，但重新读取验证失败。")
             record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
-            record["cover"] = str(target)
+            record["cover"] = str(cover_path)
             record["cover_source"] = "upload"
             self._save_library_data()
-            if self.series_root == target_folder:
-                self._show_series_page()
+
+            # Update an already visible Home card immediately; the subsequent
+            # explicit index refresh also reloads the same saved cover in worker.
+            card = next((value for key, value in self._library_cards.items()
+                         if os.path.normcase(str(Path(key).resolve())) == os.path.normcase(target_folder)), None)
+            if card is not None and hasattr(card, "_cover_label"):
+                card._cover_label.setPixmap(verified.scaled(
+                    card._cover_label.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation))
+                card._cover_label.setText("")
             self._refresh_recent()
+            QMessageBox.information(self, "封面上传成功", "系列封面已保存，并已更新漫画库显示。")
         except Exception as exc:
             QMessageBox.warning(self, "封面导入失败", str(exc))
 

@@ -9,10 +9,10 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt pyinstaller
 if exist build rmdir /s /q build
 if exist dist rmdir /s /q dist
-pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL run.py
+pyinstaller --noconfirm --clean --onefile --windowed --name ComicBox --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --add-data "assets\toolbar;assets\toolbar" --collect-all PIL run.py
 if errorlevel 1 goto failed
 rem Reader uses onedir: no temporary extraction at every launch, faster CBZ/CBX double-click startup.
-pyinstaller --noconfirm --clean --onedir --windowed --name ComicBoxReader --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --collect-all PIL reader_run.py
+pyinstaller --noconfirm --clean --onedir --windowed --name ComicBoxReader --icon "assets\comicbox.ico" --add-data "assets\comicbox.png;assets" --add-data "assets\comicbox.ico;assets" --add-data "assets\toolbar;assets\toolbar" --collect-all PIL reader_run.py
 if errorlevel 1 goto failed
 echo.
 echo Build complete:

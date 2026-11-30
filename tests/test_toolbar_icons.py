@@ -27,3 +27,11 @@ def test_toolbar_icon_loader_uses_png_for_qt_compatibility():
     assert 'configure_toolbar_icon_button(self.series_add_folder_button, "folder-plus", "添加目录")' in source
     assert 'configure_toolbar_icon_button(self.series_settings_button, "settings", "设置")' in source
     assert '"cover-list" if mode == "list"' in source
+
+
+
+def test_windows_build_and_release_bundle_toolbar_assets():
+    build_script = Path("build_windows.bat").read_text(encoding="utf-8")
+    workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert '--add-data "assets\\toolbar;assets\\toolbar"' in build_script
+    assert '--add-data "assets\\toolbar;assets\\toolbar"' in workflow

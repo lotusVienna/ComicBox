@@ -37,7 +37,7 @@ THUMB_MAX_SIZE = 48
 
 
 def toolbar_icon(name: str) -> QIcon:
-    """Load a consistent thin-line toolbar icon from bundled SVG assets."""
+    """Load a consistent thin-line toolbar icon from bundled PNG assets."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     return QIcon(str(base / "assets" / "toolbar" / f"{name}.png"))
 

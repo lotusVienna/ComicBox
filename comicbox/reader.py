@@ -1456,17 +1456,10 @@ class ComicReader(QMainWindow):
                                               Qt.TransformationMode.SmoothTransformation)
         except OSError:
             pass
+        # Only use an archive located directly in this folder as the fallback.
+        # Never borrow a random descendant comic's cover for a parent folder:
+        # that made the library root display the first child's first volume.
         direct_cbz = self._direct_cbz(folder)
-        if not direct_cbz:
-            try:
-                recursive = []
-                for current, dirs, files in os.walk(folder):
-                    dirs[:] = [d for d in dirs if not d.startswith(".")]
-                    recursive.extend(Path(current) / name for name in files if Path(name).suffix.lower() in {".cbz", ".cbx"})
-                direct_cbz = sorted((p.resolve() for p in recursive),
-                                    key=lambda p: natural_key(str(p.relative_to(folder))))
-            except OSError:
-                direct_cbz = []
         return self._volume_cover_pixmap(str(direct_cbz[0]), size) if direct_cbz else QPixmap()
 
     def _volume_cover_pixmap(self, archive_path: str, size: QSize = QSize(150, 205)):
@@ -2190,7 +2183,8 @@ class ComicReader(QMainWindow):
                 child_data = self._directory_index.get(str(child), {})
                 child_files = child_data.get("own_files", [])
                 subtitle = f"{len(child_files)} 本漫画 · {child_data.get('child_count', 0)} 个系列"
-                card = self._make_cover_card(child.name, QPixmap(),
+                child_cover = self._series_cover_pixmap(str(child))
+                card = self._make_cover_card(child.name, child_cover,
                                              lambda f=str(child): self.open_folder(f), subtitle, context_target=str(child))
                 self.volume_grid.addWidget(card, slot // columns, slot % columns)
                 slot += 1

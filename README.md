@@ -1,6 +1,6 @@
-# ComicBox v0.3.18
+# ComicBox v0.3.19
 
-## v0.3.18 — 智能系列封面管理
+## v0.3.19 — 智能系列封面管理
 
 **智能系列封面管理（Smart Series Cover Management）** 是 ComicBox 的基础功能，统一负责系列封面的自动发现、手动导入、优先级和显示。
 

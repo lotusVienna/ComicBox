@@ -1,21 +1,25 @@
 from pathlib import Path
-import xml.etree.ElementTree as ET
+from PIL import Image
 
 
-def test_toolbar_svg_assets_are_valid_and_complete():
+def test_toolbar_png_assets_are_valid_and_complete():
     assets = Path("assets/toolbar")
     expected = {
         "back", "sidebar", "search", "cover-square", "cover-portrait",
         "cover-list", "refresh", "folder-plus", "settings",
     }
-    assert {p.stem for p in assets.glob("*.svg")} == expected
-    for svg in assets.glob("*.svg"):
-        root = ET.parse(svg).getroot()
-        assert root.tag.endswith("svg")
+    pngs = list(assets.glob("*.png"))
+    assert {p.stem for p in pngs} == expected
+    for png in pngs:
+        with Image.open(png) as image:
+            assert image.format == "PNG"
+            assert image.size == (96, 96)
+            assert image.mode in ("RGBA", "RGB")
 
 
-def test_series_toolbar_uses_requested_icon_actions():
+def test_toolbar_icon_loader_uses_png_for_qt_compatibility():
     source = Path("comicbox/reader.py").read_text(encoding="utf-8")
+    assert 'f"{name}.png"' in source
     assert 'configure_toolbar_icon_button(self.back_home_button, "back", "返回")' in source
     assert 'configure_toolbar_icon_button(self.series_sidebar_hide_button, "sidebar", "隐藏 / 显示侧栏")' in source
     assert 'self.series_search_edit.addAction(toolbar_icon("search")' in source

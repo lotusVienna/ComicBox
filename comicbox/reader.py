@@ -1430,6 +1430,32 @@ class ComicReader(QMainWindow):
             pix = QPixmap(cover)
             if not pix.isNull():
                 return pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        # Also resolve a cover stored directly beside the series archives.
+        # This synchronous path is important when rebuilding Home cards: the
+        # card should not depend solely on a later worker signal to show it.
+        try:
+            folder_path = Path(folder)
+            if folder_path.is_dir():
+                folder_name = folder_path.name
+                preferred_names = [
+                    f"{folder_name}_cover", f"{folder_name}_封面",
+                    "cover", "folder", "poster", "front",
+                ]
+                direct_images = [p for p in folder_path.iterdir()
+                                 if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+                direct_images.sort(key=lambda p: (
+                    next((i for i, name in enumerate(preferred_names)
+                          if p.stem.casefold() == name.casefold()), 99),
+                    natural_key(p.name)))
+                for candidate in direct_images:
+                    if any(candidate.stem.casefold() == name.casefold()
+                           for name in preferred_names):
+                        pix = QPixmap(str(candidate))
+                        if not pix.isNull():
+                            return pix.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
+                                              Qt.TransformationMode.SmoothTransformation)
+        except OSError:
+            pass
         direct_cbz = self._direct_cbz(folder)
         if not direct_cbz:
             try:
@@ -2101,7 +2127,8 @@ class ComicReader(QMainWindow):
                 subtitle = f"{len(own_files)} 本漫画{author_line}\n📁 {folder}"
             else:
                 subtitle = f"{len(own_files)} 本漫画 · {item.get('child_count', 0)} 个系列{author_line}\n📁 {folder}"
-            card = self._make_cover_card(Path(folder).name, QPixmap(),
+            card_cover = self._series_cover_pixmap(folder)
+            card = self._make_cover_card(Path(folder).name, card_cover,
                                          lambda f=folder: self.open_folder(f), subtitle, context_target=folder)
             self._library_cards[folder] = card
             self.home_grid.addWidget(card, index // columns, index % columns)

@@ -81,13 +81,15 @@ class SearchLineEdit(QLineEdit):
         self._search_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._search_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._search_icon.setPixmap(toolbar_icon("search").pixmap(QSize(16, 16)))
-        # Icon center is halfway between the frame and the text insertion point.
+        # Keep the text inset at 40px; place the 16px icon at x=18px so its
+        # center (26px) is centered between the left frame (0px) and the
+        # actual text insertion area (about 53px with the global QSS padding).
         self.setTextMargins(40, 0, 8, 0)
         self._position_search_icon()
 
     def _position_search_icon(self):
         icon_size = 16
-        self._search_icon.setGeometry(12, max(0, (self.height() - icon_size) // 2), icon_size, icon_size)
+        self._search_icon.setGeometry(18, max(0, (self.height() - icon_size) // 2), icon_size, icon_size)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

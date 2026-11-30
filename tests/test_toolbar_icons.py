@@ -62,7 +62,7 @@ def test_toolbar_refresh_ctrl_d_and_dividers_are_wired():
 def test_search_field_spacing_and_refresh_icon_revision():
     source = Path('comicbox/reader.py').read_text(encoding='utf-8')
     assert 'self.setTextMargins(40, 0, 8, 0)' in source
-    assert 'self._search_icon.setGeometry(12,' in source
+    assert 'self._search_icon.setGeometry(18,' in source
     refresh_svg = Path('assets/toolbar/refresh.svg').read_text(encoding='utf-8')
     assert 'stroke-linecap="round"' in refresh_svg
     assert 'stroke-linejoin="round"' in refresh_svg

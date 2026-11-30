@@ -22,8 +22,8 @@ def test_toolbar_icon_loader_uses_png_for_qt_compatibility():
     assert 'f"{name}.png"' in source
     assert 'configure_toolbar_icon_button(self.back_home_button, "back", "返回")' in source
     assert 'configure_toolbar_icon_button(self.series_sidebar_hide_button, "sidebar", "隐藏 / 显示侧栏")' in source
-    assert 'self.library_search_edit = SearchLineEdit()' in source
-    assert 'self.series_search_edit = SearchLineEdit()' in source
+    assert 'self.library_search_edit = QLineEdit()' in source
+    assert 'self.series_search_edit = QLineEdit()' in source
     assert 'configure_toolbar_icon_button(self.series_refresh_button, "refresh", "刷新漫画库")' in source
     assert 'configure_toolbar_icon_button(self.series_add_folder_button, "folder-plus", "添加目录")' in source
     assert 'configure_toolbar_icon_button(self.series_settings_button, "settings", "设置")' in source
@@ -61,8 +61,9 @@ def test_toolbar_refresh_ctrl_d_and_dividers_are_wired():
 
 def test_search_field_spacing_and_refresh_icon_revision():
     source = Path('comicbox/reader.py').read_text(encoding='utf-8')
-    assert 'self.setTextMargins(40, 0, 8, 0)' in source
-    assert 'self._search_icon.setGeometry(18,' in source
+    assert 'self.library_search_edit = QLineEdit()' in source
+    assert 'self.series_search_edit = QLineEdit()' in source
+    assert '_search_icon' not in source
     refresh_svg = Path('assets/toolbar/refresh.svg').read_text(encoding='utf-8')
     assert 'stroke-linecap="round"' in refresh_svg
     assert 'stroke-linejoin="round"' in refresh_svg

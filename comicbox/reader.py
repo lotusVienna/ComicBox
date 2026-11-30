@@ -73,28 +73,6 @@ def series_path_key(value: str | Path) -> str:
     return os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(value))))
 
 
-class SearchLineEdit(QLineEdit):
-    """Search field with a separately positioned icon and balanced text inset."""
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._search_icon = QLabel(self)
-        self._search_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self._search_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._search_icon.setPixmap(toolbar_icon("search").pixmap(QSize(16, 16)))
-        # Keep the text inset at 40px; place the 16px icon at x=18px so its
-        # center (26px) is centered between the left frame (0px) and the
-        # actual text insertion area (about 53px with the global QSS padding).
-        self.setTextMargins(40, 0, 8, 0)
-        self._position_search_icon()
-
-    def _position_search_icon(self):
-        icon_size = 16
-        self._search_icon.setGeometry(18, max(0, (self.height() - icon_size) // 2), icon_size, icon_size)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._position_search_icon()
-
 
 class PackSignals(QObject):
     progress = Signal(int, int, str)
@@ -936,7 +914,7 @@ class ComicReader(QMainWindow):
         heading_box.addWidget(self.home_hint)
         home_header.addLayout(heading_box)
         home_header.addStretch(1)
-        self.library_search_edit = SearchLineEdit()
+        self.library_search_edit = QLineEdit()
         self.library_search_edit.setObjectName("librarySearchEdit")
         self.library_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
         self.library_search_edit.setClearButtonEnabled(True)
@@ -1056,7 +1034,7 @@ class ComicReader(QMainWindow):
         self.series_title_label = QLabel("系列")
         self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
         series_header.addWidget(self.series_title_label, 1)
-        self.series_search_edit = SearchLineEdit()
+        self.series_search_edit = QLineEdit()
         self.series_search_edit.setObjectName("seriesSearchEdit")
         self.series_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
         self.series_search_edit.setClearButtonEnabled(True)

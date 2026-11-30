@@ -1,7 +1,7 @@
 #define MyAppName "ComicBox"
 #define MyAppVersion GetEnv("APP_VERSION")
 #if MyAppVersion == ""
-  #define MyAppVersion "0.3.14"
+  #define MyAppVersion "0.3.20"
 #endif
 #define MyAppPublisher "ComicBox"
 #define MyAppExeName "ComicBox.exe"
@@ -35,24 +35,25 @@ Name: "{autoprograms}\ComicBox"; Filename: "{app}\ComicBox.exe"; IconFilename: "
 Name: "{autodesktop}\ComicBox"; Filename: "{app}\ComicBox.exe"; IconFilename: "{app}\assets\comicbox.ico"; Tasks: desktopicon
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："
-Name: "cbzassoc"; Description: "将 CBZ 文件关联到 ComicBox（双击直接阅读）"; GroupDescription: "文件关联："
-Name: "cbxassoc"; Description: "将 CBX 文件关联到 ComicBox（双击直接阅读）"; GroupDescription: "文件关联："
+Name: "desktopicon"; Description: "鍒涘缓妗岄潰蹇嵎鏂瑰紡"; GroupDescription: "闄勫姞蹇嵎鏂瑰紡锛?
+Name: "cbzassoc"; Description: "灏?CBZ 鏂囦欢鍏宠仈鍒?ComicBox锛堝弻鍑荤洿鎺ラ槄璇伙級"; GroupDescription: "鏂囦欢鍏宠仈锛?
+Name: "cbxassoc"; Description: "灏?CBX 鏂囦欢鍏宠仈鍒?ComicBox锛堝弻鍑荤洿鎺ラ槄璇伙級"; GroupDescription: "鏂囦欢鍏宠仈锛?
 
 [Registry]
 ; Register ComicBox as an available CBZ/CBX handler. Optional tasks make them the defaults.
 Root: HKCR; Subkey: ".cbz\OpenWithProgids"; ValueType: string; ValueName: "ComicBox.CBZ"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCR; Subkey: "ComicBox.CBZ"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBZ 漫画"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "ComicBox.CBZ"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBZ 婕敾"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "ComicBox.CBZ\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ComicBox.exe,0"
 Root: HKCR; Subkey: "ComicBox.CBZ\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader\ComicBoxReader.exe"" ""%1"""
 Root: HKCR; Subkey: ".cbz"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBZ"; Tasks: cbzassoc; Flags: uninsdeletevalue
 
 ; CBX native archive association
 Root: HKCR; Subkey: ".cbx\OpenWithProgids"; ValueType: string; ValueName: "ComicBox.CBX"; ValueData: ""; Flags: uninsdeletevalue
-Root: HKCR; Subkey: "ComicBox.CBX"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBX 漫画"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "ComicBox.CBX"; ValueType: string; ValueName: ""; ValueData: "ComicBox CBX 婕敾"; Flags: uninsdeletekey
 Root: HKCR; Subkey: "ComicBox.CBX\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ComicBox.exe,0"
 Root: HKCR; Subkey: "ComicBox.CBX\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader\ComicBoxReader.exe"" ""%1"""
 Root: HKCR; Subkey: ".cbx"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBX"; Tasks: cbxassoc; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\ComicBox.exe"; Description: "启动 ComicBox"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\ComicBox.exe"; Description: "鍚姩 ComicBox"; Flags: postinstall nowait skipifsilent
+

@@ -36,6 +36,26 @@ ANIMATED_EXTENSIONS = {".gif", ".webp"}
 THUMB_MAX_SIZE = 48
 
 
+def toolbar_icon(name: str) -> QIcon:
+    """Load a consistent thin-line toolbar icon from bundled SVG assets."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return QIcon(str(base / "assets" / "toolbar" / f"{name}.svg"))
+
+
+def configure_toolbar_icon_button(button, icon_name: str, tooltip: str):
+    """Apply the reference toolbar's compact, icon-only button treatment."""
+    button.setText("")
+    button.setIcon(toolbar_icon(icon_name))
+    button.setIconSize(QSize(20, 20))
+    button.setFixedSize(36, 36)
+    button.setToolTip(tooltip)
+    button.setStyleSheet(
+        "QPushButton, QToolButton { background:transparent; border:0; border-radius:7px; padding:4px; color:#e8ebf0; }"
+        "QPushButton:hover, QToolButton:hover { background:#343a45; }"
+        "QPushButton:pressed, QToolButton:pressed { background:#414956; }"
+    )
+
+
 def natural_key(value: str):
     import re
     return [int(part) if part.isdigit() else part.lower()
@@ -889,6 +909,7 @@ class ComicReader(QMainWindow):
         home_header.addStretch(1)
         self.library_search_edit = QLineEdit()
         self.library_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
+        self.library_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.library_search_edit.setClearButtonEnabled(True)
         self.library_search_edit.setMinimumWidth(150)
         self.library_search_edit.setMaximumWidth(360)
@@ -897,18 +918,19 @@ class ComicReader(QMainWindow):
         home_header.addWidget(self.library_search_edit)
         self.card_layout_button = QPushButton()
         self.card_layout_button.setObjectName("layoutCycleButton")
-        self.card_layout_button.setToolTip("点击循环切换：1:1 → 2:3 → 列表")
+        configure_toolbar_icon_button(self.card_layout_button, "cover-square", "封面模式：1:1 → 2:3 → 列表")
         self.card_layout_button.clicked.connect(self._cycle_card_layout)
         home_header.addWidget(self.card_layout_button)
-        self.home_refresh_button = QPushButton("⟳  刷新")
-        self.home_refresh_button.setToolTip("刷新漫画库")
+        self.home_refresh_button = QPushButton()
+        configure_toolbar_icon_button(self.home_refresh_button, "refresh", "刷新漫画库")
         self.home_refresh_button.clicked.connect(self._refresh_recent)
         home_header.addWidget(self.home_refresh_button)
-        self.add_series_button = QPushButton("＋  添加目录")
+        self.add_series_button = QPushButton()
+        configure_toolbar_icon_button(self.add_series_button, "folder-plus", "添加目录")
         self.add_series_button.clicked.connect(self.open_folder_dialog)
         home_header.addWidget(self.add_series_button)
         self.home_settings_button = QToolButton()
-        self.home_settings_button.setText("⚙")
+        configure_toolbar_icon_button(self.home_settings_button, "settings", "设置")
         self.home_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.home_settings_button.setMenu(self._create_settings_menu())
         home_header.addWidget(self.home_settings_button)
@@ -990,10 +1012,12 @@ class ComicReader(QMainWindow):
         series_header = QHBoxLayout(self.series_header_widget)
         series_header.setContentsMargins(12, 8, 12, 8)
         series_header.setSpacing(9)
-        self.back_home_button = QPushButton("← 返回")
+        self.back_home_button = QPushButton()
+        configure_toolbar_icon_button(self.back_home_button, "back", "返回")
         self.back_home_button.clicked.connect(self._go_back)
         series_header.addWidget(self.back_home_button)
-        self.series_sidebar_hide_button = QPushButton("隐藏列表")
+        self.series_sidebar_hide_button = QPushButton()
+        configure_toolbar_icon_button(self.series_sidebar_hide_button, "sidebar", "隐藏 / 显示侧栏")
         self.series_sidebar_hide_button.clicked.connect(self._toggle_series_sidebar)
         series_header.addWidget(self.series_sidebar_hide_button)
         self.series_title_label = QLabel("系列")
@@ -1001,6 +1025,7 @@ class ComicReader(QMainWindow):
         series_header.addWidget(self.series_title_label, 1)
         self.series_search_edit = QLineEdit()
         self.series_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
+        self.series_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.series_search_edit.setClearButtonEnabled(True)
         self.series_search_edit.setMinimumWidth(140)
         self.series_search_edit.setMaximumWidth(320)
@@ -1009,14 +1034,19 @@ class ComicReader(QMainWindow):
         series_header.addWidget(self.series_search_edit)
         self.series_layout_button = QPushButton()
         self.series_layout_button.setObjectName("layoutCycleButton")
+        configure_toolbar_icon_button(self.series_layout_button, "cover-square", "封面模式：1:1 → 2:3 → 列表")
         self.series_layout_button.clicked.connect(self._cycle_card_layout)
         series_header.addWidget(self.series_layout_button)
-        self.series_refresh_button = QPushButton("⟳  刷新")
-        self.series_refresh_button.setToolTip("刷新漫画库")
+        self.series_refresh_button = QPushButton()
+        configure_toolbar_icon_button(self.series_refresh_button, "refresh", "刷新漫画库")
         self.series_refresh_button.clicked.connect(self._refresh_recent)
         series_header.addWidget(self.series_refresh_button)
+        self.series_add_folder_button = QPushButton()
+        configure_toolbar_icon_button(self.series_add_folder_button, "folder-plus", "添加目录")
+        self.series_add_folder_button.clicked.connect(self.open_folder_dialog)
+        series_header.addWidget(self.series_add_folder_button)
         self.series_settings_button = QToolButton()
-        self.series_settings_button.setText("⚙ 设置")
+        configure_toolbar_icon_button(self.series_settings_button, "settings", "设置")
         self.series_settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.series_settings_button.setMenu(self._create_settings_menu())
         series_header.addWidget(self.series_settings_button)
@@ -1340,7 +1370,7 @@ class ComicReader(QMainWindow):
     def _toggle_series_sidebar(self):
         self._series_sidebar_collapsed = not self._series_sidebar_collapsed
         self.series_sidebar.setVisible(not self._series_sidebar_collapsed)
-        self.series_sidebar_hide_button.setText("显示列表" if self._series_sidebar_collapsed else "隐藏列表")
+        self.series_sidebar_hide_button.setToolTip("显示侧栏" if self._series_sidebar_collapsed else "隐藏侧栏")
 
     def _initialize_library(self):
         answer = QMessageBox.question(
@@ -1729,10 +1759,15 @@ class ComicReader(QMainWindow):
 
     def _update_layout_cycle_buttons(self):
         label = self._current_card_layout()
+        mode = getattr(self, "_card_layout_mode", "cover")
+        icon_name = "cover-list" if mode == "list" else (
+            "cover-square" if getattr(self, "_card_cover_ratio", (2, 3)) == (1, 1) else "cover-portrait"
+        )
         for name in ("card_layout_button", "series_layout_button"):
             button = getattr(self, name, None)
             if button is not None:
-                button.setText(label)
+                button.setIcon(toolbar_icon(icon_name))
+                button.setToolTip(f"当前：{label}；点击循环切换：1:1 → 2:3 → 列表")
 
     def _cycle_card_layout(self):
         current = "list" if getattr(self, "_card_layout_mode", "cover") == "list" else ("1:1" if self._card_cover_ratio == (1, 1) else "2:3")
@@ -2144,7 +2179,7 @@ class ComicReader(QMainWindow):
             entry.setData(Qt.ItemDataRole.UserRole, path)
             self.series_cbz_list.addItem(entry)
         self.series_sidebar.setVisible(not self._series_sidebar_collapsed)
-        self.series_sidebar_hide_button.setText("显示列表" if self._series_sidebar_collapsed else "隐藏列表")
+        self.series_sidebar_hide_button.setToolTip("显示侧栏" if self._series_sidebar_collapsed else "隐藏侧栏")
         columns = 1 if getattr(self, "_card_layout_mode", "cover") == "list" else max(1, min(7, max(1, self.volume_scroll.viewport().width()) // 230))
         slot = 0
         for path in files:

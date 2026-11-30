@@ -46,15 +46,15 @@ def configure_toolbar_icon_button(button, icon_name: str, tooltip: str):
     """Apply the reference toolbar's compact, icon-only button treatment."""
     button.setText("")
     button.setIcon(toolbar_icon(icon_name))
-    button.setIconSize(QSize(20, 20))
-    button.setFixedSize(36, 36)
-    button.setMinimumSize(36, 36)
-    button.setMaximumSize(36, 36)
+    button.setIconSize(QSize(23, 23))
+    button.setFixedSize(40, 40)
+    button.setMinimumSize(40, 40)
+    button.setMaximumSize(40, 40)
     button.setToolTip(tooltip)
     button.setToolTipDuration(2200)
     button.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
     button.setStyleSheet(
-        "QPushButton, QToolButton { min-width:36px; max-width:36px; min-height:36px; max-height:36px; "
+        "QPushButton, QToolButton { min-width:40px; max-width:40px; min-height:40px; max-height:40px; "
         "background:transparent; border:0; border-radius:7px; padding:0; margin:0; color:#e8ebf0; }"
         "QPushButton:hover, QToolButton:hover { background:#343a45; }"
         "QPushButton:pressed, QToolButton:pressed { background:#414956; }"
@@ -914,8 +914,10 @@ class ComicReader(QMainWindow):
         home_header.addLayout(heading_box)
         home_header.addStretch(1)
         self.library_search_edit = QLineEdit()
+        self.library_search_edit.setObjectName("librarySearchEdit")
         self.library_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
-        self.library_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        library_search_action = self.library_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        library_search_action.setIconVisibleInMenu(True)
         self.library_search_edit.setClearButtonEnabled(True)
         self.library_search_edit.setMinimumWidth(150)
         self.library_search_edit.setMaximumWidth(360)
@@ -941,6 +943,10 @@ class ComicReader(QMainWindow):
         self.home_settings_button.setMenu(self._create_settings_menu())
         home_header.addWidget(self.home_settings_button)
         home_layout.addWidget(self.home_header_widget)
+        self.home_toolbar_divider = QFrame()
+        self.home_toolbar_divider.setFixedHeight(1)
+        self.home_toolbar_divider.setStyleSheet("background:#39414d; border:0;")
+        home_layout.addWidget(self.home_toolbar_divider)
         self.home_scroll = QScrollArea()
         self.home_scroll.setWidgetResizable(True)
         self.home_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -1030,8 +1036,10 @@ class ComicReader(QMainWindow):
         self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
         series_header.addWidget(self.series_title_label, 1)
         self.series_search_edit = QLineEdit()
+        self.series_search_edit.setObjectName("seriesSearchEdit")
         self.series_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
-        self.series_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        series_search_action = self.series_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        series_search_action.setIconVisibleInMenu(True)
         self.series_search_edit.setClearButtonEnabled(True)
         self.series_search_edit.setMinimumWidth(140)
         self.series_search_edit.setMaximumWidth(320)
@@ -1057,6 +1065,10 @@ class ComicReader(QMainWindow):
         self.series_settings_button.setMenu(self._create_settings_menu())
         series_header.addWidget(self.series_settings_button)
         series_layout.addWidget(self.series_header_widget)
+        self.series_toolbar_divider = QFrame()
+        self.series_toolbar_divider.setFixedHeight(1)
+        self.series_toolbar_divider.setStyleSheet("background:#39414d; border:0;")
+        series_layout.addWidget(self.series_toolbar_divider)
         self.series_cover_label = QLabel()
         self.series_cover_label.setVisible(False)
         series_layout.addWidget(self.series_cover_label)
@@ -1218,7 +1230,8 @@ class ComicReader(QMainWindow):
             QPushButton, QToolButton { background:#303640; border:1px solid #414a57; border-radius:7px; padding:7px 12px; color:#f2f4f8; }
             QPushButton:hover, QToolButton:hover { background:#3d4653; border-color:#687587; }
             QPushButton:pressed, QToolButton:pressed { background:#75400f; }
-            #layoutCycleButton { min-width:36px; max-width:36px; min-height:36px; max-height:36px; padding:0; margin:0; background:transparent; border:0; border-radius:7px; font-weight:normal; }
+            #layoutCycleButton { min-width:40px; max-width:40px; min-height:40px; max-height:40px; padding:0; margin:0; background:transparent; border:0; border-radius:7px; font-weight:normal; }
+            #librarySearchEdit, #seriesSearchEdit { padding-left:34px; }
             #layoutCycleButton:hover { background:#343a45; border:0; }
             QToolTip { color:#f2f4f8; background:#252b34; border:1px solid #596779; padding:5px 8px; border-radius:5px; }
             #homeHeaderWidget, #seriesHeaderWidget { background:#252b34; border:1px solid #3b4654; border-radius:12px; }
@@ -2397,6 +2410,13 @@ class ComicReader(QMainWindow):
         refresh_action.triggered.connect(self._refresh_from_f5)
         self.addAction(refresh_action)
         self._refresh_shortcut_action = refresh_action
+        # Ctrl+D toggles only the library-page top toolbar; Reader stays untouched.
+        toolbar_toggle_action = QAction("显示 / 隐藏顶部工具栏", self)
+        toolbar_toggle_action.setShortcut(QKeySequence("Ctrl+D"))
+        toolbar_toggle_action.setShortcutContext(Qt.ShortcutContext.ApplicationShortcut)
+        toolbar_toggle_action.triggered.connect(self._toggle_top_toolbar)
+        self.addAction(toolbar_toggle_action)
+        self._toolbar_toggle_action = toolbar_toggle_action
         # Use QKeyCombination instead of casting KeyboardModifier to int.
         # WindowShortcut keeps keypad controls available from child widgets.
         for key, delta in ((Qt.Key.Key_Plus, +1), (Qt.Key.Key_Minus, -1)):
@@ -2409,6 +2429,17 @@ class ComicReader(QMainWindow):
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             action.triggered.connect(callback)
             self.addAction(action)
+
+    def _toggle_top_toolbar(self):
+        current = self.stack.currentWidget()
+        if current == self.home_page:
+            visible = not self.home_header_widget.isVisible()
+            self.home_header_widget.setVisible(visible)
+            self.home_toolbar_divider.setVisible(visible)
+        elif current == self.series_page:
+            visible = not self.series_header_widget.isVisible()
+            self.series_header_widget.setVisible(visible)
+            self.series_toolbar_divider.setVisible(visible)
 
     def _refresh_from_f5(self):
         if self._standalone_mode or self.stack.currentWidget() not in (self.home_page, self.series_page):

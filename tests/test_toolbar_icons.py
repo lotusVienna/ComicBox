@@ -56,3 +56,15 @@ def test_toolbar_refresh_ctrl_d_and_dividers_are_wired():
     assert 'self.series_toolbar_divider.setVisible(visible)' in source
     assert 'home_toolbar_divider.setFixedHeight(1)' in source
     assert 'series_toolbar_divider.setFixedHeight(1)' in source
+
+
+def test_search_field_spacing_and_refresh_icon_revision():
+    source = Path('comicbox/reader.py').read_text(encoding='utf-8')
+    assert '#librarySearchEdit, #seriesSearchEdit { padding-left:12px; }' in source
+    refresh_svg = Path('assets/toolbar/refresh.svg').read_text(encoding='utf-8')
+    assert 'stroke-linecap="round"' in refresh_svg
+    assert 'stroke-linejoin="round"' in refresh_svg
+    with Image.open('assets/toolbar/refresh.png') as image:
+        assert image.size == (96, 96)
+        assert image.mode == 'RGBA'
+        assert image.getbbox() is not None

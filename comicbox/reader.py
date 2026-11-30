@@ -1231,7 +1231,7 @@ class ComicReader(QMainWindow):
             QPushButton:hover, QToolButton:hover { background:#3d4653; border-color:#687587; }
             QPushButton:pressed, QToolButton:pressed { background:#75400f; }
             #layoutCycleButton { min-width:40px; max-width:40px; min-height:40px; max-height:40px; padding:0; margin:0; background:transparent; border:0; border-radius:7px; font-weight:normal; }
-            #librarySearchEdit, #seriesSearchEdit { padding-left:34px; }
+            #librarySearchEdit, #seriesSearchEdit { padding-left:12px; }
             #layoutCycleButton:hover { background:#343a45; border:0; }
             QToolTip { color:#f2f4f8; background:#252b34; border:1px solid #596779; padding:5px 8px; border-radius:5px; }
             #homeHeaderWidget, #seriesHeaderWidget { background:#252b34; border:1px solid #3b4654; border-radius:12px; }

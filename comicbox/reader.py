@@ -73,6 +73,27 @@ def series_path_key(value: str | Path) -> str:
     return os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(value))))
 
 
+class SearchLineEdit(QLineEdit):
+    """Search field with a separately positioned icon and balanced text inset."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._search_icon = QLabel(self)
+        self._search_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._search_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._search_icon.setPixmap(toolbar_icon("search").pixmap(QSize(16, 16)))
+        # Icon center is halfway between the frame and the text insertion point.
+        self.setTextMargins(40, 0, 8, 0)
+        self._position_search_icon()
+
+    def _position_search_icon(self):
+        icon_size = 16
+        self._search_icon.setGeometry(12, max(0, (self.height() - icon_size) // 2), icon_size, icon_size)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._position_search_icon()
+
+
 class PackSignals(QObject):
     progress = Signal(int, int, str)
     finished = Signal(str, str)
@@ -913,11 +934,9 @@ class ComicReader(QMainWindow):
         heading_box.addWidget(self.home_hint)
         home_header.addLayout(heading_box)
         home_header.addStretch(1)
-        self.library_search_edit = QLineEdit()
+        self.library_search_edit = SearchLineEdit()
         self.library_search_edit.setObjectName("librarySearchEdit")
         self.library_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
-        library_search_action = self.library_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
-        library_search_action.setIconVisibleInMenu(True)
         self.library_search_edit.setClearButtonEnabled(True)
         self.library_search_edit.setMinimumWidth(150)
         self.library_search_edit.setMaximumWidth(360)
@@ -979,7 +998,7 @@ class ComicReader(QMainWindow):
         # A series page gets the same navigation/recent-added sidebar as Home.
         self.series_sidebar = QWidget()
         self.series_sidebar.setMinimumWidth(150)
-        self.series_sidebar.setMaximumWidth(420)
+        self.series_sidebar.setMaximumWidth(520)
         self.series_sidebar.setStyleSheet("background:#191d24;border-right:1px solid #303743;")
         series_nav_layout = QVBoxLayout(self.series_sidebar)
         series_nav_layout.setContentsMargins(16, 20, 16, 16)
@@ -1035,11 +1054,9 @@ class ComicReader(QMainWindow):
         self.series_title_label = QLabel("系列")
         self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
         series_header.addWidget(self.series_title_label, 1)
-        self.series_search_edit = QLineEdit()
+        self.series_search_edit = SearchLineEdit()
         self.series_search_edit.setObjectName("seriesSearchEdit")
         self.series_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
-        series_search_action = self.series_search_edit.addAction(toolbar_icon("search"), QLineEdit.ActionPosition.LeadingPosition)
-        series_search_action.setIconVisibleInMenu(True)
         self.series_search_edit.setClearButtonEnabled(True)
         self.series_search_edit.setMinimumWidth(140)
         self.series_search_edit.setMaximumWidth(320)
@@ -1197,19 +1214,28 @@ class ComicReader(QMainWindow):
         self._ui_settings = QSettings("ComicBox", "ComicBox")
         saved_home_sizes = self._ui_settings.value("layout/home_splitter_sizes")
         saved_series_sizes = self._ui_settings.value("layout/series_splitter_sizes")
-        if saved_home_sizes:
-            self.home_splitter.setSizes([int(v) for v in saved_home_sizes])
+        # Home and Series share one persistent sidebar width. Older per-page
+        # settings are used only as a migration fallback.
+        saved_sidebar_width = self._ui_settings.value("layout/library_sidebar_width")
+        if saved_sidebar_width is not None:
+            sidebar_width = int(saved_sidebar_width)
+        elif saved_home_sizes:
+            sidebar_width = int(saved_home_sizes[0])
+        elif saved_series_sizes:
+            sidebar_width = int(saved_series_sizes[0])
         else:
-            self.home_splitter.setSizes([205, max(600, self.width() - 205)])
-        if saved_series_sizes:
-            self.series_page_splitter.setSizes([int(v) for v in saved_series_sizes])
-        else:
-            self.series_page_splitter.setSizes([205, max(600, self.width() - 205)])
+            sidebar_width = 205
+        self.home_splitter.setSizes([sidebar_width, 100000])
+        self.series_page_splitter.setSizes([sidebar_width, 100000])
         self.home_splitter.splitterMoved.connect(
-            lambda *_: self._ui_settings.setValue("layout/home_splitter_sizes", self.home_splitter.sizes())
+            lambda position, *_: self._sync_library_sidebar_width(
+                self.home_splitter, self.series_page_splitter, position
+            )
         )
         self.series_page_splitter.splitterMoved.connect(
-            lambda *_: self._ui_settings.setValue("layout/series_splitter_sizes", self.series_page_splitter.sizes())
+            lambda position, *_: self._sync_library_sidebar_width(
+                self.series_page_splitter, self.home_splitter, position
+            )
         )
 
         self.status = QLabel("添加一个系列文件夹开始使用 ComicBox")
@@ -1231,7 +1257,6 @@ class ComicReader(QMainWindow):
             QPushButton:hover, QToolButton:hover { background:#3d4653; border-color:#687587; }
             QPushButton:pressed, QToolButton:pressed { background:#75400f; }
             #layoutCycleButton { min-width:40px; max-width:40px; min-height:40px; max-height:40px; padding:0; margin:0; background:transparent; border:0; border-radius:7px; font-weight:normal; }
-            #librarySearchEdit, #seriesSearchEdit { padding-left:12px; }
             #layoutCycleButton:hover { background:#343a45; border:0; }
             QToolTip { color:#f2f4f8; background:#252b34; border:1px solid #596779; padding:5px 8px; border-radius:5px; }
             #homeHeaderWidget, #seriesHeaderWidget { background:#252b34; border:1px solid #3b4654; border-radius:12px; }
@@ -1381,6 +1406,16 @@ class ComicReader(QMainWindow):
             self._library_scan_finished(self._library_scan_generation, self._last_library_scan_result)
         elif self.series_root:
             self._show_series_page()
+
+    def _sync_library_sidebar_width(self, source: QSplitter, target: QSplitter, position: int):
+        """Keep the Home and Series navigation columns at one user-resizable width."""
+        width = max(150, int(position))
+        self._ui_settings.setValue("layout/library_sidebar_width", width)
+        target_total = max(target.width(), width + 1)
+        target.setSizes([width, max(1, target_total - width)])
+        # Keep legacy keys aligned so older builds do not restore divergent widths.
+        self._ui_settings.setValue("layout/home_splitter_sizes", self.home_splitter.sizes())
+        self._ui_settings.setValue("layout/series_splitter_sizes", self.series_page_splitter.sizes())
 
     def _toggle_sidebar(self):
         self._sidebar_collapsed = not self._sidebar_collapsed

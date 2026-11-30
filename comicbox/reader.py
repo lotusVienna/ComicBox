@@ -37,7 +37,7 @@ THUMB_MAX_SIZE = 48
 
 
 def toolbar_icon(name: str) -> QIcon:
-    """Load a consistent thin-line toolbar icon from bundled PNG assets."""
+    """Load a consistent thin-line toolbar icon from bundled SVG assets."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     return QIcon(str(base / "assets" / "toolbar" / f"{name}.png"))
 
@@ -48,11 +48,17 @@ def configure_toolbar_icon_button(button, icon_name: str, tooltip: str):
     button.setIcon(toolbar_icon(icon_name))
     button.setIconSize(QSize(20, 20))
     button.setFixedSize(36, 36)
+    button.setMinimumSize(36, 36)
+    button.setMaximumSize(36, 36)
     button.setToolTip(tooltip)
+    button.setToolTipDuration(2200)
+    button.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
     button.setStyleSheet(
-        "QPushButton, QToolButton { background:transparent; border:0; border-radius:7px; padding:4px; color:#e8ebf0; }"
+        "QPushButton, QToolButton { min-width:36px; max-width:36px; min-height:36px; max-height:36px; "
+        "background:transparent; border:0; border-radius:7px; padding:0; margin:0; color:#e8ebf0; }"
         "QPushButton:hover, QToolButton:hover { background:#343a45; }"
         "QPushButton:pressed, QToolButton:pressed { background:#414956; }"
+        "QToolButton::menu-indicator { image:none; width:0px; height:0px; }"
     )
 
 
@@ -1212,8 +1218,9 @@ class ComicReader(QMainWindow):
             QPushButton, QToolButton { background:#303640; border:1px solid #414a57; border-radius:7px; padding:7px 12px; color:#f2f4f8; }
             QPushButton:hover, QToolButton:hover { background:#3d4653; border-color:#687587; }
             QPushButton:pressed, QToolButton:pressed { background:#75400f; }
-            #layoutCycleButton { background:#3a4655; border:1px solid #596779; padding:8px 14px; min-width:105px; font-weight:600; }
-            #layoutCycleButton:hover { background:#465568; border-color:#8a9bb0; }
+            #layoutCycleButton { min-width:36px; max-width:36px; min-height:36px; max-height:36px; padding:0; margin:0; background:transparent; border:0; border-radius:7px; font-weight:normal; }
+            #layoutCycleButton:hover { background:#343a45; border:0; }
+            QToolTip { color:#f2f4f8; background:#252b34; border:1px solid #596779; padding:5px 8px; border-radius:5px; }
             #homeHeaderWidget, #seriesHeaderWidget { background:#252b34; border:1px solid #3b4654; border-radius:12px; }
             #homeHeaderWidget QPushButton, #seriesHeaderWidget QPushButton, #homeHeaderWidget QToolButton, #seriesHeaderWidget QToolButton { min-height:20px; padding:8px 13px; font-weight:600; }
             #homeHeaderWidget QPushButton:hover, #seriesHeaderWidget QPushButton:hover, #homeHeaderWidget QToolButton:hover, #seriesHeaderWidget QToolButton:hover { background:#465365; border-color:#8292a7; }

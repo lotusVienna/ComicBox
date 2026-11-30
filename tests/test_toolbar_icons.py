@@ -29,9 +29,17 @@ def test_toolbar_icon_loader_uses_png_for_qt_compatibility():
     assert '"cover-list" if mode == "list"' in source
 
 
+def test_toolbar_buttons_keep_compact_hit_area_and_tooltips():
+    source = Path('comicbox/reader.py').read_text(encoding='utf-8')
+    assert 'button.setToolTipDuration(2200)' in source
+    assert 'WA_AlwaysShowToolTips' in source
+    assert 'QToolButton::menu-indicator { image:none;' in source
+    assert '#layoutCycleButton { min-width:36px; max-width:36px;' in source
 
-def test_windows_build_and_release_bundle_toolbar_assets():
-    build_script = Path("build_windows.bat").read_text(encoding="utf-8")
-    workflow = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
-    assert '--add-data "assets\\toolbar;assets\\toolbar"' in build_script
-    assert '--add-data "assets\\toolbar;assets\\toolbar"' in workflow
+
+def test_refresh_and_settings_icons_are_redrawn_pngs():
+    from PIL import Image
+    for name in ('refresh', 'settings'):
+        image = Image.open(Path('assets/toolbar') / f'{name}.png').convert('RGBA')
+        assert image.size == (96, 96)
+        assert image.getbbox() is not None

@@ -165,6 +165,18 @@ def read_cbx(path: str | os.PathLike) -> tuple[dict, dict]:
     return manifest, index
 
 
+
+
+def recent_display_name(manifest: dict, fallback_path: str | os.PathLike) -> str:
+    """Build the sidebar label for a CBX from its Title, CustomName and Number."""
+    parts = []
+    for key in ("title", "custom_name", "number"):
+        value = str(manifest.get(key) or "").strip()
+        if value and value not in parts:
+            parts.append(value)
+    return "_".join(parts) if parts else Path(fallback_path).stem
+
+
 def update_cbx_metadata(path: str | os.PathLike, metadata: dict) -> dict:
     """Rewrite only manifest.json via a validated sibling archive and rollback backup."""
     path = Path(path)

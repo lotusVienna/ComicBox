@@ -16,4 +16,4 @@ def test_f5_is_application_shortcut_and_excludes_reader():
 
 
 def test_version_is_0330():
-    assert '0.3.30' in Path('comicbox/version.py').read_text(encoding='utf-8')
+    assert '0.3.31' in Path('comicbox/version.py').read_text(encoding='utf-8')

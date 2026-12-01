@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from .version import VERSION
-from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata
+from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata, recent_display_name
 from .catalog import ComicCatalog
 from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
@@ -374,6 +374,7 @@ class LibraryScanWorker(QRunnable):
             scanned_dirs = 0
             reused_dirs = 0
             recent_files = []
+            recent_labels = {}
             roots_ok = []
 
             def visit(folder: Path):
@@ -430,14 +431,16 @@ class LibraryScanWorker(QRunnable):
                 for cbz in own_files:
                     try:
                         recent_files.append((os.path.getmtime(cbz), cbz))
-                        if Path(cbz).suffix.lower() == ".cbx" and self.catalog_path:
-                            # Index CBX metadata during background scanning so homepage search
-                            # works before the user manually opens each series.
+                        if Path(cbz).suffix.lower() == ".cbx":
+                            # Read metadata in the background so the sidebar can show a
+                            # meaningful CBX label without opening NAS files on the GUI thread.
                             try:
                                 with zipfile.ZipFile(cbz, "r") as archive:
                                     manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
                                     page_index = json.loads(archive.read("index.json").decode("utf-8"))
-                                ComicCatalog(self.catalog_path).upsert(cbz, manifest, page_index)
+                                recent_labels[cbz] = recent_display_name(manifest, cbz)
+                                if self.catalog_path:
+                                    ComicCatalog(self.catalog_path).upsert(cbz, manifest, page_index)
                             except Exception:
                                 # A single malformed/locked CBX must not invalidate the directory index.
                                 pass
@@ -488,6 +491,7 @@ class LibraryScanWorker(QRunnable):
             self.signals.scanned.emit(self.generation, {
                 'roots': roots_ok, 'entries': entries, 'total_cbz': total_cbz,
                 'recent_cbz': [path for _, path in recent_sorted[:30]],
+                'recent_cbz_labels': {path: recent_labels[path] for _, path in recent_sorted[:30] if path in recent_labels},
                 'scanned_dirs': scanned_dirs, 'reused_dirs': reused_dirs,
                 'directory_index': directory_index})
             for folder, item in entries.items():
@@ -1620,7 +1624,7 @@ class ComicReader(QMainWindow):
             web_link = QLabel(f'<a href="{html.escape(str(web_url).strip(), quote=True)}">打开作品网页 ↗</a>')
             web_link.setOpenExternalLinks(True)
             web_link.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
-            web_link.setStyleSheet("font-size:12px;font-weight:600;border:0;background:transparent;color:#39b9ff;text-decoration:underline;")
+            web_link.setStyleSheet("font-size:12px;font-weight:600;border:0;background:transparent;color:#58aaff;text-decoration:underline;")
             web_link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
             details.addWidget(web_link)
         elif subtitle and not archive_type:
@@ -2000,6 +2004,7 @@ class ComicReader(QMainWindow):
             )[:30]
         result = {"roots": roots, "entries": entries, "total_cbz": total,
                   "recent_cbz": recent_paths[:30],
+                  "recent_cbz_labels": self._library_data.get("recent_cbz_labels", {}),
                   "directory_index": self._directory_index, "cached": True}
         self._library_scan_finished(self._library_scan_generation, result)
         self.work_status.setText("● 已加载本地索引，正在检查变化…")
@@ -2155,11 +2160,19 @@ class ComicReader(QMainWindow):
         # Persist recent ordering alongside the directory snapshot so next launch
         # can render the sidebar without stat/open calls against the NAS.
         self._library_data["recent_cbz"] = list(result.get("recent_cbz", []))[:30]
+        recent_labels = result.get("recent_cbz_labels", {})
+        if not isinstance(recent_labels, dict):
+            recent_labels = {}
+        self._library_data["recent_cbz_labels"] = {
+            path: str(recent_labels[path]) for path in self._library_data["recent_cbz"]
+            if path in recent_labels
+        }
         for path in result.get("recent_cbz", []):
             for target_list in (self.recent_cbz_list, getattr(self, "series_recent_cbz_list", None)):
                 if target_list is None:
                     continue
-                item = QListWidgetItem(Path(path).name)
+                label = recent_labels.get(path, Path(path).name) if Path(path).suffix.lower() == ".cbx" else Path(path).name
+                item = QListWidgetItem(str(label))
                 item.setToolTip(path)
                 item.setData(Qt.ItemDataRole.UserRole, path)
                 target_list.addItem(item)

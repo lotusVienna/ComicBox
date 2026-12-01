@@ -15,5 +15,5 @@ def test_f5_is_application_shortcut_and_excludes_reader():
     assert 'self.stack.currentWidget() not in (self.home_page, self.series_page)' in source
 
 
-def test_version_is_0334():
-    assert '0.3.34' in Path('comicbox/version.py').read_text(encoding='utf-8')
+def test_version_is_0335():
+    assert '0.3.35' in Path('comicbox/version.py').read_text(encoding='utf-8')

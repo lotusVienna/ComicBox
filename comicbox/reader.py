@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 from .version import VERSION
 from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata, recent_display_name, recent_label_for_path
 from .catalog import ComicCatalog
-from .library_modes import manual_mode_entries
+from .library_modes import manual_mode_entries, hidden_path_key, is_hidden_path, filter_hidden_entries
 from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
     QKeyCombination, Signal, Slot,
@@ -1311,6 +1311,8 @@ class ComicReader(QMainWindow):
         independent = mode_menu.addAction("独立阅读（读完返回系列）")
         continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
         independent.triggered.connect(lambda: self._set_series_mode("independent"))
+        hidden = menu.addAction("隐藏列表…")
+        hidden.triggered.connect(self._show_hidden_list)
         shortcuts = menu.addAction("快捷键设置…")
         shortcuts.triggered.connect(self._configure_shortcuts)
         menu.addSeparator()
@@ -1688,13 +1690,93 @@ class ComicReader(QMainWindow):
         folder = str(path if path.is_dir() else path.parent)
         search = menu.addAction("搜索封面…")
         upload = menu.addAction("手动上传封面…")
+        hide = menu.addAction("隐藏此漫画" if path.is_file() else "隐藏此入口")
         chosen = menu.exec(global_pos)
-        if edit_metadata is not None and chosen == edit_metadata:
+        if chosen == hide:
+            self._hide_library_path(str(path))
+        elif edit_metadata is not None and chosen == edit_metadata:
             self._edit_cbx_metadata(str(path))
         elif chosen == search:
             self._search_cover(folder)
         elif chosen == upload:
             self._upload_cover(folder)
+
+    def _hide_library_path(self, target: str):
+        """Hide a library entry/archive without deleting or moving source files."""
+        path = str(Path(target).resolve())
+        hidden = self._library_data.setdefault("hidden_paths", [])
+        key = hidden_path_key(path)
+        if not any(hidden_path_key(value) == key for value in hidden if value):
+            hidden.append(path)
+            self._library_data["recent_cbz"] = [value for value in self._library_data.get("recent_cbz", [])
+                                             if not is_hidden_path(value, self._library_data.get("hidden_paths", []))]
+        self._save_library_data()
+        self._rebuild_recent_widgets_from_cache()
+        self._render_cached_library()
+        if self.series_root:
+            self._show_series_page()
+        self.status.setText("已隐藏索引项目；原始文件没有被删除")
+
+    def _rebuild_recent_widgets_from_cache(self):
+        """Refresh both recent-add sidebars using the local persisted snapshot."""
+        paths = [value for value in self._library_data.get("recent_cbz", [])
+                 if not is_hidden_path(value, self._library_data.get("hidden_paths", []))]
+        self._library_data["recent_cbz"] = paths[:30]
+        labels = self._library_data.get("recent_cbz_labels", {})
+        for widget in (getattr(self, "recent_cbz_list", None),
+                       getattr(self, "series_recent_cbz_list", None)):
+            if widget is None:
+                continue
+            widget.clear()
+            for path in paths[:30]:
+                label = labels.get(path) if isinstance(labels, dict) else None
+                if not label:
+                    label = Path(path).name
+                item = QListWidgetItem(str(label))
+                item.setToolTip(path)
+                item.setData(Qt.ItemDataRole.UserRole, path)
+                widget.addItem(item)
+
+    def _show_hidden_list(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("隐藏列表")
+        dialog.resize(680, 460)
+        layout = QVBoxLayout(dialog)
+        hint = QLabel("这里的项目仅从漫画库隐藏，不会删除磁盘上的漫画或文件夹。")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        listing = QListWidget()
+        hidden = list(self._library_data.get("hidden_paths", []))
+        for value in hidden:
+            item = QListWidgetItem(f"{Path(value).name}    —    {value}")
+            item.setData(Qt.ItemDataRole.UserRole, value)
+            item.setToolTip(value)
+            listing.addItem(item)
+        layout.addWidget(listing, 1)
+        buttons = QHBoxLayout()
+        restore = QPushButton("恢复选中")
+        restore_all = QPushButton("全部恢复")
+        close = QPushButton("关闭")
+        buttons.addWidget(restore)
+        buttons.addWidget(restore_all)
+        buttons.addStretch(1)
+        buttons.addWidget(close)
+        layout.addLayout(buttons)
+        def apply_restore(values):
+            keys = {hidden_path_key(value) for value in values}
+            self._library_data["hidden_paths"] = [value for value in self._library_data.get("hidden_paths", [])
+                                                   if hidden_path_key(value) not in keys]
+            self._save_library_data()
+            self._rebuild_recent_widgets_from_cache()
+            self._render_cached_library()
+            if self.series_root:
+                self._show_series_page()
+            dialog.accept()
+        restore.clicked.connect(lambda: apply_restore([item.data(Qt.ItemDataRole.UserRole)
+                                                       for item in listing.selectedItems()]))
+        restore_all.clicked.connect(lambda: apply_restore(hidden))
+        close.clicked.connect(dialog.reject)
+        dialog.exec()
 
     def _edit_cbx_metadata(self, archive_path: str):
         """Edit the user's CBX metadata schema and refresh the SQLite sidecar."""
@@ -2010,6 +2092,7 @@ class ComicReader(QMainWindow):
                 entries.update(manual_mode_entries(key, self._directory_index))
             elif item.get("has_comics"):
                 entries[key] = {"folder": key, "own_files": item.get("own_files", []), "child_count": item.get("child_count", 0)}
+        entries = filter_hidden_entries(entries, self._library_data.get("hidden_paths", []))
         total = 0
         for folder, record in self._directory_index.items():
             if not any(folder == root or folder.startswith(root + os.sep) for root in roots):
@@ -2026,7 +2109,8 @@ class ComicReader(QMainWindow):
             for path in record.get("own_files", [])
         }
         recent_paths = [path for path in recent_paths
-                        if os.path.normcase(os.path.abspath(path)) in known_paths]
+                        if os.path.normcase(os.path.abspath(path)) in known_paths
+                        and not is_hidden_path(path, self._library_data.get("hidden_paths", []))]
         if not recent_paths:
             # Backward compatibility with older indexes: stable path ordering is
             # preferable to touching every NAS file during startup.
@@ -2172,7 +2256,7 @@ class ComicReader(QMainWindow):
                 self._scan_dialog_bar.setRange(0, 1)
                 self._scan_dialog_bar.setValue(0)
             return
-        entries = result.get("entries", {})
+        entries = filter_hidden_entries(result.get("entries", {}), self._library_data.get("hidden_paths", []))
         total_cbz = int(result.get("total_cbz", 0))
         scanned_index = result.get("directory_index", {})
         if isinstance(scanned_index, dict):
@@ -2200,7 +2284,10 @@ class ComicReader(QMainWindow):
             path: label for path in self._library_data["recent_cbz"]
             if (label := recent_label_for_path(recent_labels, path))
         }
-        for path in result.get("recent_cbz", []):
+        visible_recent = [path for path in result.get("recent_cbz", [])
+                          if not is_hidden_path(path, self._library_data.get("hidden_paths", []))]
+        self._library_data["recent_cbz"] = visible_recent[:30]
+        for path in visible_recent:
             for target_list in (self.recent_cbz_list, getattr(self, "series_recent_cbz_list", None)):
                 if target_list is None:
                     continue
@@ -2253,7 +2340,8 @@ class ComicReader(QMainWindow):
         author = self._series_record().get("author", "")
         self.series_title_label.setText(Path(self.series_root).name + (f"  ·  作者：{author}" if author else ""))
         self._clear_grid(self.volume_grid)
-        files = [p for p in self.series_items if is_comic_archive(p)]
+        files = [p for p in self.series_items if is_comic_archive(p)
+                 and not is_hidden_path(p, self._library_data.get("hidden_paths", []))]
         self.series_cbz_list.clear()
         for path in files:
             entry = QListWidgetItem(Path(path).stem)
@@ -2294,11 +2382,13 @@ class ComicReader(QMainWindow):
         if self.browse_mode in {"A", "C"}:
             indexed = self._directory_index.get(str(Path(self.series_root)), {})
             child_dirs = [Path(child) for child in indexed.get("children", [])
-                          if self._directory_index.get(child, {}).get("has_comics", False)]
+                          if self._directory_index.get(child, {}).get("has_comics", False)
+                          and not is_hidden_path(child, self._library_data.get("hidden_paths", []))]
             child_dirs.sort(key=lambda p: natural_key(p.name))
             for child in child_dirs:
                 child_data = self._directory_index.get(str(child), {})
-                child_files = child_data.get("own_files", [])
+                child_files = [value for value in child_data.get("own_files", [])
+                               if not is_hidden_path(value, self._library_data.get("hidden_paths", []))]
                 subtitle = f"{len(child_files)} 本漫画 · {child_data.get('child_count', 0)} 个系列"
                 child_cover = self._series_cover_pixmap(str(child))
                 card = self._make_cover_card(child.name, child_cover,
@@ -2636,7 +2726,7 @@ class ComicReader(QMainWindow):
         try:
             return json.loads(self._library_data_path.read_text(encoding="utf-8"))
         except Exception:
-            return {"series": {}, "progress": {}}
+            return {"series": {}, "progress": {}, "hidden_paths": []}
 
     def _save_library_data(self):
         self._library_data_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2899,7 +2989,8 @@ class ComicReader(QMainWindow):
             return
         cbz_paths = [Path(value) for value in indexed.get("own_files", [])]
         visible_children = [child for child in indexed.get("children", [])
-                            if self._directory_index.get(child, {}).get("has_comics", False)] if self.browse_mode in {"A", "C"} else []
+                            if self._directory_index.get(child, {}).get("has_comics", False)
+                          and not is_hidden_path(child, self._library_data.get("hidden_paths", []))] if self.browse_mode in {"A", "C"} else []
         folder_path = Path(target)
         target = str(folder_path)
         if push_history and self._current_folder and self._current_folder != target:

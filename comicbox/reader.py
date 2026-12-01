@@ -528,6 +528,33 @@ class LibraryScanWorker(QRunnable):
             self.signals.finished.emit(self.generation)
 
 
+class ElidedLabel(QLabel):
+    """Single-line label that keeps its full text and paints an ellipsis."""
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self._full_text = str(text)
+        self.setWordWrap(False)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self.setToolTip(self._full_text)
+        self._refresh_elided_text()
+
+    def setFullText(self, text: str) -> None:
+        self._full_text = str(text)
+        self.setToolTip(self._full_text)
+        self._refresh_elided_text()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._refresh_elided_text()
+
+    def _refresh_elided_text(self) -> None:
+        metrics = self.fontMetrics()
+        available = max(0, self.contentsRect().width())
+        displayed = metrics.elidedText(self._full_text, Qt.TextElideMode.ElideRight, available)
+        if self.text() != displayed:
+            super().setText(displayed)
+
+
 class DoubleClickPageLabel(QLabel):
     def __init__(self, owner):
         super().__init__()
@@ -1616,8 +1643,8 @@ class ComicReader(QMainWindow):
         details = QVBoxLayout() if list_mode else layout
         if list_mode:
             layout.addLayout(details, 1)
-        name = QLabel(title)
-        name.setWordWrap(True)
+        name = ElidedLabel(title)
+        name.setWordWrap(False)
         name.setAlignment((Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter) | Qt.AlignmentFlag.AlignVCenter)
         name.setStyleSheet("font-size:13px;font-weight:700;border:0;background:transparent;color:#f5f7fa;")
         if not list_mode:

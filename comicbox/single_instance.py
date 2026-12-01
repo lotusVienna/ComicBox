@@ -4,26 +4,44 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QIODevice
 from PySide6.QtNetwork import QLocalSocket, QLocalServer
+from PySide6.QtCore import QSharedMemory
 
 
 class SingleInstanceGuard(QObject):
-    """Allow only one ComicBox GUI process per Windows user session.
+    """Enforce one ComicBox GUI process per Windows user session.
 
-    A second launch sends an activation message to the existing process and exits.
-    The same server name is shared by the library and standalone reader executables.
+    QSharedMemory is the authoritative process lock. QLocalServer/QLocalSocket
+    is used only to notify the primary process that it should activate its window.
+    Keeping those responsibilities separate avoids treating a stale or unavailable
+    local-server endpoint as proof that no other ComicBox process is running.
     """
 
     SERVER_NAME = "ComicBox.SingleInstance.v1"
+    SHARED_MEMORY_KEY = "ComicBox.SingleInstance.SharedMemory.v1"
 
     def __init__(self, on_activate: Callable[[], None] | None = None, parent=None):
         super().__init__(parent)
         self.on_activate = on_activate
+        self.shared_memory = QSharedMemory(self.SHARED_MEMORY_KEY, self)
         self.server = QLocalServer(self)
         self.server.newConnection.connect(self._accept_connections)
-        self.is_primary = self._start_server()
+
+        # Creating the shared segment is an atomic OS-level ownership operation.
+        # Unlike a local-server pathname, it cannot be removed by a competing
+        # ComicBox process while the owning process is alive.
+        self.is_primary = self.shared_memory.create(1)
+        if not self.is_primary:
+            self.notify_existing_instance()
+            return
+
+        if not self.server.listen(self.SERVER_NAME):
+            # The shared-memory lock proves we are the only live primary process,
+            # so a leftover local-server endpoint can safely be removed.
+            QLocalServer.removeServer(self.SERVER_NAME)
+            self.server.listen(self.SERVER_NAME)
 
     @classmethod
-    def notify_existing_instance(cls, timeout_ms: int = 500) -> bool:
+    def notify_existing_instance(cls, timeout_ms: int = 1000) -> bool:
         socket = QLocalSocket()
         socket.connectToServer(cls.SERVER_NAME, QIODevice.OpenModeFlag.WriteOnly)
         if not socket.waitForConnected(timeout_ms):
@@ -33,16 +51,6 @@ class SingleInstanceGuard(QObject):
         socket.waitForBytesWritten(timeout_ms)
         socket.disconnectFromServer()
         return True
-
-    def _start_server(self) -> bool:
-        if self.server.listen(self.SERVER_NAME):
-            return True
-        # If a live instance owns the name, never remove its server endpoint.
-        if self.notify_existing_instance():
-            return False
-        # The endpoint is stale (e.g. previous crash); remove it and retry.
-        QLocalServer.removeServer(self.SERVER_NAME)
-        return self.server.listen(self.SERVER_NAME)
 
     def _accept_connections(self) -> None:
         while self.server.hasPendingConnections():
@@ -63,3 +71,5 @@ class SingleInstanceGuard(QObject):
         if self.server.isListening():
             self.server.close()
             QLocalServer.removeServer(self.SERVER_NAME)
+        if self.shared_memory.isAttached():
+            self.shared_memory.detach()

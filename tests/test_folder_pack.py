@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from comicbox.cbx import validate_cbx
+from comicbox.cbx import validate_cbx, convert_cbz_to_cbx
 
 if importlib.util.find_spec("PySide6") is not None:
     from comicbox.reader import ImageFolderPackWorker
@@ -44,6 +44,29 @@ class FolderPackTests(unittest.TestCase):
                 self.assertIn("manifest.json", archive.namelist())
                 self.assertIn("index.json", archive.namelist())
                 self.assertIn("cover.jpg", archive.namelist())
+
+
+    def test_cbx_metadata_overrides_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self.make_images(root)
+            source = root / "packed-source.cbz"
+            with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_STORED) as archive:
+                for image in sorted(folder.glob("*.png")):
+                    archive.write(image, image.name)
+            target = convert_cbz_to_cbx(source, replace_source=False, metadata={
+                "title": "Comics", "series": "Comics", "custom_name": "Summer",
+                "number": "04", "date": "2026-12-01",
+            })
+            manifest = validate_cbx(target)
+            self.assertEqual(manifest["title"], "Comics")
+            self.assertEqual(manifest["series"], "Comics")
+            self.assertEqual(manifest["custom_name"], "Summer")
+            self.assertEqual(manifest["number"], "04")
+            self.assertEqual(manifest["date"], "2026-12-01")
+            self.assertEqual(manifest["summary"], "")
+            self.assertEqual(manifest["writer"], "")
+            self.assertEqual(manifest["source"], "")
 
     def test_cbz_option_creates_regular_zip_comic(self):
         with tempfile.TemporaryDirectory() as tmp:

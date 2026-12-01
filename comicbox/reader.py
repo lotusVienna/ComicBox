@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import hashlib
 import io
 import json
@@ -82,11 +83,12 @@ class PackSignals(QObject):
 
 class ImageFolderPackWorker(QRunnable):
     """Pack an image folder as CBZ or native CBX, preserving natural page order."""
-    def __init__(self, folder: str, output: str, output_format: str = "CBX"):
+    def __init__(self, folder: str, output: str, output_format: str = "CBX", metadata: dict | None = None):
         super().__init__()
         self.folder = Path(folder)
         self.output = Path(output)
         self.output_format = output_format.upper()
+        self.metadata = dict(metadata or {})
         self.cancel_event = threading.Event()
         self.signals = PackSignals()
 
@@ -126,7 +128,7 @@ class ImageFolderPackWorker(QRunnable):
                 if self.cancel_event.is_set():
                     raise InterruptedError("已取消打包。")
                 if self.output_format == "CBX":
-                    converted = convert_cbz_to_cbx(temp_cbz, replace_source=False)
+                    converted = convert_cbz_to_cbx(temp_cbz, replace_source=False, metadata=self.metadata)
                     try:
                         if self.cancel_event.is_set():
                             raise InterruptedError("已取消打包。")
@@ -3053,7 +3055,27 @@ class ComicReader(QMainWindow):
         progress.setWindowTitle(f"打包 {output_format} 漫画")
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
-        worker = ImageFolderPackWorker(str(folder_path), str(output_path), output_format)
+        pack_metadata = {}
+        if output_format == "CBX":
+            # Metadata is derived from the final CBX destination and selected image folder.
+            # Count only existing CBX files in the destination directory; the next volume
+            # is count + 1 and is stored as a two-digit string (01, 02, ...).
+            existing_cbx_count = sum(
+                1 for item in output_path.parent.iterdir()
+                if item.is_file() and item.suffix.lower() == ".cbx"
+            ) if output_path.parent.is_dir() else 0
+            today = datetime.date.today().isoformat()
+            destination_folder_name = output_path.parent.name
+            pack_metadata = {
+                "title": destination_folder_name,
+                "series": destination_folder_name,
+                "custom_name": folder_path.name,
+                "number": f"{existing_cbx_count + 1:02d}",
+                "date": today,
+            }
+        worker = ImageFolderPackWorker(
+            str(folder_path), str(output_path), output_format, metadata=pack_metadata
+        )
         worker.signals.progress.connect(
             lambda current, total, name: self._update_pack_progress(progress, current, total, name)
         )

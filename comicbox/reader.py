@@ -21,16 +21,17 @@ from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, u
 from .catalog import ComicCatalog
 from .library_modes import manual_mode_entries, hidden_path_key, is_hidden_path, filter_hidden_entries
 from PySide6.QtCore import (
-    QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
+    QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings, QRect,
     QKeyCombination, Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget, QDateEdit,
     QFrame, QMenu, QScrollBar, QKeySequenceEdit, QSpinBox, QFormLayout, QProgressDialog,
+    QStyle, QStyleOptionButton,
 )
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
@@ -44,20 +45,44 @@ def toolbar_icon(name: str) -> QIcon:
     return QIcon(str(base / "assets" / "toolbar" / f"{name}.png"))
 
 
-def sidebar_icon(name: str) -> QIcon:
-    """Load a dedicated vector icon for the navigation sidebar."""
+def sidebar_icon_pixmap(name: str) -> QPixmap:
+    """Load the sidebar PNG from the source tree or PyInstaller bundle."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    return QIcon(str(base / "assets" / "sidebar" / f"{name}.png"))
+    path = base / "assets" / "sidebar" / f"{name}.png"
+    pixmap = QPixmap(str(path))
+    return pixmap
+
+
+class SidebarNavButton(QPushButton):
+    """Paint the sidebar icon explicitly; do not rely on QPushButton's QSS icon layout."""
+
+    def __init__(self, icon_name: str, text: str = "", parent=None):
+        super().__init__(text, parent)
+        self._sidebar_pixmap = sidebar_icon_pixmap(icon_name)
+
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        # Draw the native button background/state, but let us draw the icon ourselves.
+        option.icon = QIcon()
+        painter = QPainter(self)
+        self.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, self)
+        if not self._sidebar_pixmap.isNull():
+            icon = self._sidebar_pixmap.scaled(
+                QSize(18, 18),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap(14, (self.height() - icon.height()) // 2, icon)
+        painter.end()
 
 
 def configure_sidebar_nav_button(button, icon_name: str, text: str, *, active: bool = False):
     button.setText(text)
-    button.setIcon(sidebar_icon(icon_name))
-    button.setIconSize(QSize(18, 18))
     button.setMinimumHeight(40)
     button.setStyleSheet(
-        "QPushButton{ text-align:left; spacing:10px; background:%s; border:0; "
-        "border-radius:7px; padding:9px 14px; color:#e8ebf0; }"
+        "QPushButton{ text-align:left; background:%s; border:0; "
+        "border-radius:7px; padding:9px 14px 9px 42px; color:#e8ebf0; }"
         "QPushButton:hover{background:#303743;}"
         % ("#75400f" if active else "transparent")
     )
@@ -936,15 +961,15 @@ class ComicReader(QMainWindow):
         brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
         side_layout.addWidget(brand)
-        self.home_nav_button = QPushButton()
+        self.home_nav_button = SidebarNavButton("home")
         configure_sidebar_nav_button(self.home_nav_button, "home", "首页", active=True)
         self.home_nav_button.clicked.connect(self._show_home)
         side_layout.addWidget(self.home_nav_button)
-        recent_nav = QPushButton()
+        recent_nav = SidebarNavButton("history")
         configure_sidebar_nav_button(recent_nav, "history", "最近阅读")
         recent_nav.clicked.connect(lambda: QMessageBox.information(self, "最近阅读", "最近阅读记录可从设置和阅读历史中查看。"))
         side_layout.addWidget(recent_nav)
-        fav_nav = QPushButton()
+        fav_nav = SidebarNavButton("favorite")
         configure_sidebar_nav_button(fav_nav, "favorite", "收藏")
         fav_nav.clicked.connect(lambda: QMessageBox.information(self, "收藏", "收藏功能将在后续版本完善。"))
         side_layout.addWidget(fav_nav)
@@ -1062,15 +1087,15 @@ class ComicReader(QMainWindow):
         series_brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
         series_brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
         series_nav_layout.addWidget(series_brand)
-        series_home_nav = QPushButton()
+        series_home_nav = SidebarNavButton("home")
         configure_sidebar_nav_button(series_home_nav, "home", "首页")
         series_home_nav.clicked.connect(self._show_home)
         series_nav_layout.addWidget(series_home_nav)
-        series_recent_nav = QPushButton()
+        series_recent_nav = SidebarNavButton("history")
         configure_sidebar_nav_button(series_recent_nav, "history", "最近阅读")
         series_recent_nav.clicked.connect(lambda: QMessageBox.information(self, "最近阅读", "最近阅读记录可从设置和阅读历史中查看。"))
         series_nav_layout.addWidget(series_recent_nav)
-        series_fav_nav = QPushButton()
+        series_fav_nav = SidebarNavButton("favorite")
         configure_sidebar_nav_button(series_fav_nav, "favorite", "收藏")
         series_fav_nav.clicked.connect(lambda: QMessageBox.information(self, "收藏", "收藏功能将在后续版本完善。"))
         series_nav_layout.addWidget(series_fav_nav)

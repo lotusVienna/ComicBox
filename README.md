@@ -1,4 +1,4 @@
-# ComicBox v0.3.40
+# ComicBox v0.3.41
 
 ## v0.3.39 — 优化模式 C 手动选择入口
 
@@ -203,6 +203,6 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 - 切换 A/B/C 或卡片显示模式只重绘界面，不触发扫描。
 
 
-## v0.3.40 修复说明
+## v0.3.41 修复说明
 - 修复 Windows 打包时遗漏 `assets/sidebar`，导致首页、最近阅读、收藏三个导航图标在 EXE 中无法显示的问题。
 - `build_windows.bat` 已为 ComicBox 和 ComicBoxReader 两个构建目标添加侧边栏 PNG 资源。

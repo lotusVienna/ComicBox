@@ -18,6 +18,7 @@ from PIL import Image, ImageOps
 from .version import VERSION
 from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata, recent_display_name, recent_label_for_path
 from .catalog import ComicCatalog
+from .library_modes import manual_mode_entries
 from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
     QKeyCombination, Signal, Slot,
@@ -468,6 +469,11 @@ class LibraryScanWorker(QRunnable):
                     for key, item in directory_index.items():
                         if (key == root_key or key.startswith(root_key + os.sep)) and item.get('own_files'):
                             entries[key] = {'folder': key, 'own_files': item['own_files'], 'child_count': 0}
+                elif self.browse_mode == 'C':
+                    # Manual mode treats the selected directory as a starting
+                    # point, not as a single library card. Present each direct
+                    # child whose subtree qualifies under Mode A.
+                    entries.update(manual_mode_entries(root_key, directory_index))
                 else:
                     root_item = directory_index.get(root_key, {})
                     if root_item.get('has_comics'):
@@ -2000,6 +2006,8 @@ class ComicReader(QMainWindow):
                 for folder, record in self._directory_index.items():
                     if (folder == key or folder.startswith(key + os.sep)) and record.get("own_files"):
                         entries[folder] = {"folder": folder, "own_files": record.get("own_files", []), "child_count": 0}
+            elif self.browse_mode == "C":
+                entries.update(manual_mode_entries(key, self._directory_index))
             elif item.get("has_comics"):
                 entries[key] = {"folder": key, "own_files": item.get("own_files", []), "child_count": item.get("child_count", 0)}
         total = 0
@@ -2376,7 +2384,7 @@ class ComicReader(QMainWindow):
         self._save_library_data()
         self._navigation_history.clear()
         self._show_home()
-        labels = {"A": "完整目录层级", "B": "纯漫画入口", "C": "手动入口目录"}
+        labels = {"A": "完整目录层级", "B": "纯漫画入口", "C": "手动入口目录（显示匹配的子文件夹）"}
         self.status.setText(f"漫画库模式：{labels[mode]}")
         self._refresh_recent()
 

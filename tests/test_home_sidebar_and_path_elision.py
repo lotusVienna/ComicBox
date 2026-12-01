@@ -6,6 +6,9 @@ def test_sidebar_has_three_vector_navigation_icons_and_centered_brand():
     assert 'configure_sidebar_nav_button(self.home_nav_button, "home", "首页"' in source
     assert 'configure_sidebar_nav_button(recent_nav, "history", "最近阅读")' in source
     assert 'configure_sidebar_nav_button(fav_nav, "favorite", "收藏")' in source
+    assert 'f"{name}.png"' in source
+    for icon in ("home", "history", "favorite"):
+        assert Path(f"assets/sidebar/{icon}.png").is_file()
     assert 'brand = QLabel("ComicBox")' in source
     assert 'brand.setAlignment(Qt.AlignmentFlag.AlignCenter)' in source
     assert 'series_brand = QLabel("ComicBox")' in source

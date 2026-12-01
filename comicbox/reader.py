@@ -47,7 +47,7 @@ def toolbar_icon(name: str) -> QIcon:
 def sidebar_icon(name: str) -> QIcon:
     """Load a dedicated vector icon for the navigation sidebar."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    return QIcon(str(base / "assets" / "sidebar" / f"{name}.svg"))
+    return QIcon(str(base / "assets" / "sidebar" / f"{name}.png"))
 
 
 def configure_sidebar_nav_button(button, icon_name: str, text: str, *, active: bool = False):

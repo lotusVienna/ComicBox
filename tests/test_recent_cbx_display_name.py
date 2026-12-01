@@ -61,3 +61,22 @@ def test_card_web_link_sets_anchor_color_and_palette():
     assert 'QLabel a{color:#58AAFF;text-decoration:underline;}' in source
     assert 'QPalette.ColorRole.Link' in source
     assert 'QPalette.ColorRole.LinkVisited' in source
+
+
+def test_recent_label_lookup_matches_windows_path_case_and_separator_variants(tmp_path):
+    import os
+    from comicbox.cbx import recent_label_for_path
+
+    archive = tmp_path / "Comics" / "Issue.cbx"
+    archive.parent.mkdir()
+    stored_key = str(archive).replace("/", "\\").upper()
+    labels = {stored_key: "无职转生_Lilia x Rudeus_03"}
+    assert recent_label_for_path(labels, str(archive)) == "无职转生_Lilia x Rudeus_03"
+
+
+def test_recent_label_lookup_ignores_empty_or_unrelated_keys(tmp_path):
+    from comicbox.cbx import recent_label_for_path
+
+    archive = tmp_path / "Issue.cbx"
+    labels = {str(tmp_path / "Other.cbx"): "其他作品", str(archive): "  "}
+    assert recent_label_for_path(labels, archive) is None

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 from .version import VERSION
-from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata, recent_display_name
+from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, update_cbx_metadata, recent_display_name, recent_label_for_path
 from .catalog import ComicCatalog
 from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
@@ -488,10 +488,26 @@ class LibraryScanWorker(QRunnable):
             for mtime, path in recent_files:
                 recent_by_path[path] = mtime
             recent_sorted = sorted(((mtime, path) for path, mtime in recent_by_path.items()), reverse=True)
+            # Rebuild labels for the actual displayed top-30 set. This also repairs
+            # old caches whose path keys differ only by Windows case/separators.
+            displayed_recent = [path for _, path in recent_sorted[:30]]
+            normalized_labels = {}
+            for path in displayed_recent:
+                if Path(path).suffix.lower() != ".cbx":
+                    continue
+                label = recent_label_for_path(recent_labels, path)
+                if not label:
+                    try:
+                        with zipfile.ZipFile(path, "r") as archive:
+                            manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                        label = recent_display_name(manifest, path)
+                    except Exception:
+                        label = Path(path).stem
+                normalized_labels[path] = label
             self.signals.scanned.emit(self.generation, {
                 'roots': roots_ok, 'entries': entries, 'total_cbz': total_cbz,
-                'recent_cbz': [path for _, path in recent_sorted[:30]],
-                'recent_cbz_labels': {path: recent_labels[path] for _, path in recent_sorted[:30] if path in recent_labels},
+                'recent_cbz': displayed_recent,
+                'recent_cbz_labels': normalized_labels,
                 'scanned_dirs': scanned_dirs, 'reused_dirs': reused_dirs,
                 'directory_index': directory_index})
             for folder, item in entries.items():
@@ -2173,14 +2189,15 @@ class ComicReader(QMainWindow):
         if not isinstance(recent_labels, dict):
             recent_labels = {}
         self._library_data["recent_cbz_labels"] = {
-            path: str(recent_labels[path]) for path in self._library_data["recent_cbz"]
-            if path in recent_labels
+            path: label for path in self._library_data["recent_cbz"]
+            if (label := recent_label_for_path(recent_labels, path))
         }
         for path in result.get("recent_cbz", []):
             for target_list in (self.recent_cbz_list, getattr(self, "series_recent_cbz_list", None)):
                 if target_list is None:
                     continue
-                label = recent_labels.get(path, Path(path).name) if Path(path).suffix.lower() == ".cbx" else Path(path).name
+                label = (recent_label_for_path(recent_labels, path) or Path(path).stem
+                         if Path(path).suffix.lower() == ".cbx" else Path(path).name)
                 item = QListWidgetItem(str(label))
                 item.setToolTip(path)
                 item.setData(Qt.ItemDataRole.UserRole, path)

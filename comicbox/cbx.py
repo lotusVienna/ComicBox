@@ -202,6 +202,30 @@ def recent_display_name(manifest: dict, fallback_path: str | os.PathLike) -> str
     return "_".join(parts) if parts else Path(fallback_path).stem
 
 
+
+def recent_label_for_path(labels: dict, path: str | os.PathLike) -> str | None:
+    """Find a cached recent label even when Windows path casing/separators differ."""
+    if not isinstance(labels, dict):
+        return None
+    def normalized(value):
+        raw = os.fspath(value)
+        if os.name != "nt":
+            raw = raw.replace("\\", os.sep)
+        return os.path.normcase(os.path.normpath(os.path.abspath(raw))).casefold()
+
+    target = normalized(path)
+    for key, value in labels.items():
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            candidate = normalized(key)
+        except (TypeError, ValueError):
+            continue
+        if candidate == target:
+            return value.strip()
+    return None
+
+
 def update_cbx_metadata(path: str | os.PathLike, metadata: dict) -> dict:
     """Rewrite only manifest.json via a validated sibling archive and rollback backup."""
     path = Path(path)

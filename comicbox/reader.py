@@ -44,6 +44,25 @@ def toolbar_icon(name: str) -> QIcon:
     return QIcon(str(base / "assets" / "toolbar" / f"{name}.png"))
 
 
+def sidebar_icon(name: str) -> QIcon:
+    """Load a dedicated vector icon for the navigation sidebar."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return QIcon(str(base / "assets" / "sidebar" / f"{name}.svg"))
+
+
+def configure_sidebar_nav_button(button, icon_name: str, text: str, *, active: bool = False):
+    button.setText(text)
+    button.setIcon(sidebar_icon(icon_name))
+    button.setIconSize(QSize(18, 18))
+    button.setMinimumHeight(40)
+    button.setStyleSheet(
+        "QPushButton{ text-align:left; spacing:10px; background:%s; border:0; "
+        "border-radius:7px; padding:9px 14px; color:#e8ebf0; }"
+        "QPushButton:hover{background:#303743;}"
+        % ("#75400f" if active else "transparent")
+    )
+
+
 def configure_toolbar_icon_button(button, icon_name: str, tooltip: str):
     """Apply the reference toolbar's compact, icon-only button treatment."""
     button.setText("")
@@ -913,19 +932,20 @@ class ComicReader(QMainWindow):
         side_layout = QVBoxLayout(self.home_sidebar)
         side_layout.setContentsMargins(16, 20, 16, 16)
         side_layout.setSpacing(10)
-        brand = QLabel("🟧  ComicBox")
+        brand = QLabel("ComicBox")
+        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
         side_layout.addWidget(brand)
-        self.home_nav_button = QPushButton("⌂  首页")
+        self.home_nav_button = QPushButton()
+        configure_sidebar_nav_button(self.home_nav_button, "home", "首页", active=True)
         self.home_nav_button.clicked.connect(self._show_home)
-        self.home_nav_button.setStyleSheet("text-align:left;background:#75400f;border:0;padding:11px 14px;font-weight:600;")
         side_layout.addWidget(self.home_nav_button)
-        recent_nav = QPushButton("◷  最近阅读")
-        recent_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        recent_nav = QPushButton()
+        configure_sidebar_nav_button(recent_nav, "history", "最近阅读")
         recent_nav.clicked.connect(lambda: QMessageBox.information(self, "最近阅读", "最近阅读记录可从设置和阅读历史中查看。"))
         side_layout.addWidget(recent_nav)
-        fav_nav = QPushButton("☆  收藏")
-        fav_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        fav_nav = QPushButton()
+        configure_sidebar_nav_button(fav_nav, "favorite", "收藏")
         fav_nav.clicked.connect(lambda: QMessageBox.information(self, "收藏", "收藏功能将在后续版本完善。"))
         side_layout.addWidget(fav_nav)
         side_layout.addSpacing(8)
@@ -1038,19 +1058,20 @@ class ComicReader(QMainWindow):
         series_nav_layout = QVBoxLayout(self.series_sidebar)
         series_nav_layout.setContentsMargins(16, 20, 16, 16)
         series_nav_layout.setSpacing(10)
-        series_brand = QLabel("🟧  ComicBox")
+        series_brand = QLabel("ComicBox")
+        series_brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
         series_brand.setStyleSheet("font-size:21px;font-weight:700;color:#f5f6f8;padding:4px 2px 18px 2px;")
         series_nav_layout.addWidget(series_brand)
-        series_home_nav = QPushButton("⌂  首页")
-        series_home_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:11px 14px;")
+        series_home_nav = QPushButton()
+        configure_sidebar_nav_button(series_home_nav, "home", "首页")
         series_home_nav.clicked.connect(self._show_home)
         series_nav_layout.addWidget(series_home_nav)
-        series_recent_nav = QPushButton("◷  最近阅读")
-        series_recent_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        series_recent_nav = QPushButton()
+        configure_sidebar_nav_button(series_recent_nav, "history", "最近阅读")
         series_recent_nav.clicked.connect(lambda: QMessageBox.information(self, "最近阅读", "最近阅读记录可从设置和阅读历史中查看。"))
         series_nav_layout.addWidget(series_recent_nav)
-        series_fav_nav = QPushButton("☆  收藏")
-        series_fav_nav.setStyleSheet("text-align:left;background:transparent;border:0;padding:10px 14px;")
+        series_fav_nav = QPushButton()
+        configure_sidebar_nav_button(series_fav_nav, "favorite", "收藏")
         series_fav_nav.clicked.connect(lambda: QMessageBox.information(self, "收藏", "收藏功能将在后续版本完善。"))
         series_nav_layout.addWidget(series_fav_nav)
         series_nav_layout.addSpacing(8)
@@ -1609,7 +1630,7 @@ class ComicReader(QMainWindow):
         except Exception:
             return QPixmap()
 
-    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = "", context_target: str | None = None, page_count: int | None = None, web_url: str = "", tags=None, series_name: str = "", archive_type: str = ""):
+    def _make_cover_card(self, title: str, cover: QPixmap, callback, subtitle: str = "", context_target: str | None = None, page_count: int | None = None, web_url: str = "", tags=None, series_name: str = "", archive_type: str = "", path_text: str = ""):
 
         card = QFrame()
         if context_target and Path(context_target).is_file():
@@ -1695,6 +1716,13 @@ class ComicReader(QMainWindow):
             sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             sub.setStyleSheet("font-size:11px;color:#929ba8;border:0;background:transparent;")
             details.addWidget(sub)
+        if path_text:
+            path_label = ElidedLabel(f"📁 {path_text}")
+            path_label.setFixedHeight(18)
+            path_label.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
+            path_label.setStyleSheet("font-size:10px;color:#aab2bf;border:0;background:transparent;")
+            path_label.setToolTip(str(path_text))
+            details.addWidget(path_label)
         card.mousePressEvent = lambda event: callback() if event.button() == Qt.MouseButton.LeftButton else None
         if context_target:
             card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -2350,12 +2378,13 @@ class ComicReader(QMainWindow):
             author = self._library_data.get("series", {}).get(str(Path(folder).resolve()), {}).get("author", "")
             author_line = f"\n作者：{author}" if author else ""
             if self.browse_mode == "B":
-                subtitle = f"{len(own_files)} 本漫画{author_line}\n📁 {folder}"
+                subtitle = f"{len(own_files)} 本漫画{author_line}"
             else:
-                subtitle = f"{len(own_files)} 本漫画 · {item.get('child_count', 0)} 个系列{author_line}\n📁 {folder}"
+                subtitle = f"{len(own_files)} 本漫画 · {item.get('child_count', 0)} 个系列{author_line}"
             card_cover = self._series_cover_pixmap(folder)
             card = self._make_cover_card(Path(folder).name, card_cover,
-                                         lambda f=folder: self.open_folder(f), subtitle, context_target=folder)
+                                         lambda f=folder: self.open_folder(f), subtitle,
+                                         context_target=folder, path_text=folder)
             self._library_cards[folder] = card
             self.home_grid.addWidget(card, index // columns, index % columns)
         self.home_grid.setRowStretch((len(folders) + columns - 1) // columns, 1)

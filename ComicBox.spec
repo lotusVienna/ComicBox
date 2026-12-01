@@ -3,7 +3,7 @@ a = Analysis(
     ['run.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets/comicbox.png', 'assets'), ('assets/comicbox.ico', 'assets'), ('assets/toolbar', 'assets/toolbar')],
+    datas=[('assets/comicbox.png', 'assets'), ('assets/comicbox.ico', 'assets'), ('assets/toolbar', 'assets/toolbar'), ('assets/sidebar', 'assets/sidebar')],
     hiddenimports=["PySide6.QtNetwork"],
     hookspath=[],
     hooksconfig={},

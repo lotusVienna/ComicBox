@@ -168,11 +168,36 @@ def read_cbx(path: str | os.PathLike) -> tuple[dict, dict]:
 
 
 def recent_display_name(manifest: dict, fallback_path: str | os.PathLike) -> str:
-    """Build the sidebar label for a CBX from its Title, CustomName and Number."""
+    """Build a stable sidebar label from CBX title/custom-name/volume metadata.
+
+    Accept both the current lower-case manifest schema and older/exported CBX
+    manifests that store these fields with display-style or nested metadata keys.
+    """
+    if not isinstance(manifest, dict):
+        return Path(fallback_path).stem
+
+    nested = manifest.get("metadata")
+    sources = [manifest, nested] if isinstance(nested, dict) else [manifest]
+
+    aliases = {
+        "title": ("title", "Title", "comic_title", "ComicTitle", "漫画名称"),
+        "custom_name": ("custom_name", "CustomName", "customName", "自定义名称"),
+        "number": ("number", "Number", "volume", "Volume", "chapter", "Chapter",
+                   "volume_number", "chapter_number", "卷号", "章节号"),
+    }
+
+    def value_for(field: str) -> str:
+        for source in sources:
+            for key in aliases[field]:
+                value = source.get(key)
+                if value is not None and str(value).strip():
+                    return str(value).strip()
+        return ""
+
     parts = []
-    for key in ("title", "custom_name", "number"):
-        value = str(manifest.get(key) or "").strip()
-        if value and value not in parts:
+    for field in ("title", "custom_name", "number"):
+        value = value_for(field)
+        if value and value.casefold() not in {part.casefold() for part in parts}:
             parts.append(value)
     return "_".join(parts) if parts else Path(fallback_path).stem
 

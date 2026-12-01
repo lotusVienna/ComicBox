@@ -22,7 +22,7 @@ from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings,
     QKeyCombination, Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
@@ -1621,10 +1621,19 @@ class ComicReader(QMainWindow):
             details.addWidget(tag_label)
         if web_url and str(web_url).strip().startswith(("https://", "http://")):
             import html
-            web_link = QLabel(f'<a href="{html.escape(str(web_url).strip(), quote=True)}">打开作品网页 ↗</a>')
+            web_link = QLabel(
+                f'<a href="{html.escape(str(web_url).strip(), quote=True)}" '
+                'style="color:#58AAFF;text-decoration:underline;">打开作品网页 ↗</a>'
+            )
             web_link.setOpenExternalLinks(True)
             web_link.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
-            web_link.setStyleSheet("font-size:12px;font-weight:600;border:0;background:transparent;color:#58aaff;text-decoration:underline;")
+            # QLabel rich-text anchors use the palette link role; set both the
+            # anchor itself and the widget palette so Qt styles cannot override it.
+            web_link.setStyleSheet("QLabel{font-size:12px;font-weight:600;border:0;background:transparent;} QLabel a{color:#58AAFF;text-decoration:underline;}")
+            link_palette = web_link.palette()
+            link_palette.setColor(QPalette.ColorRole.Link, QColor("#58AAFF"))
+            link_palette.setColor(QPalette.ColorRole.LinkVisited, QColor("#58AAFF"))
+            web_link.setPalette(link_palette)
             web_link.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
             details.addWidget(web_link)
         elif subtitle and not archive_type:

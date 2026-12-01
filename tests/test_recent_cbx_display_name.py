@@ -28,4 +28,36 @@ def test_recent_sidebar_uses_metadata_label_only_for_cbx():
 
 def test_card_web_link_uses_refined_blue_color():
     source = Path("comicbox/reader.py").read_text(encoding="utf-8")
-    assert "color:#58aaff;text-decoration:underline;" in source
+    assert 'style="color:#58AAFF;text-decoration:underline;"' in source
+
+
+def test_cbx_recent_label_accepts_display_case_metadata_keys():
+    label = recent_display_name(
+        {"Title": "无职转生", "CustomName": "Lilia x Rudeus", "Number": "03"},
+        "fallback.cbx",
+    )
+    assert label == "无职转生_Lilia x Rudeus_03"
+
+
+def test_cbx_recent_label_accepts_nested_metadata():
+    label = recent_display_name(
+        {"metadata": {"title": "漫画名称", "custom_name": "自定义名称", "chapter": "第12话"}},
+        "fallback.cbx",
+    )
+    assert label == "漫画名称_自定义名称_第12话"
+
+
+def test_cbx_recent_label_deduplicates_case_insensitively():
+    label = recent_display_name(
+        {"title": "作品", "custom_name": "作品", "number": "第01卷"},
+        "fallback.cbx",
+    )
+    assert label == "作品_第01卷"
+
+
+def test_card_web_link_sets_anchor_color_and_palette():
+    source = Path("comicbox/reader.py").read_text(encoding="utf-8")
+    assert 'style="color:#58AAFF;text-decoration:underline;"' in source
+    assert 'QLabel a{color:#58AAFF;text-decoration:underline;}' in source
+    assert 'QPalette.ColorRole.Link' in source
+    assert 'QPalette.ColorRole.LinkVisited' in source

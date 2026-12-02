@@ -931,6 +931,7 @@ class MetadataSaveWorker(QRunnable):
 class ComicReader(QMainWindow):
     def __init__(self, standalone_path: str | None = None, library_root: str | None = None):
         super().__init__()
+        self.setAcceptDrops(True)
         self._reader_library_root = str(Path(library_root).resolve()) if library_root else None
         self._reader_shelf_paths: list[str] = []
         self._standalone_mode = bool(standalone_path)
@@ -1877,8 +1878,9 @@ class ComicReader(QMainWindow):
             details.addWidget(info)
         tag_values = [str(tag).strip() for tag in (tags or []) if str(tag).strip()]
         if tag_values:
-            tag_label = QLabel("、".join(tag_values[:8]))
-            tag_label.setWordWrap(True)
+            tag_label = ElidedLabel("、".join(tag_values))
+            tag_label.setWordWrap(False)
+            tag_label.setFixedHeight(18)
             tag_label.setAlignment(Qt.AlignmentFlag.AlignLeft if list_mode else Qt.AlignmentFlag.AlignHCenter)
             tag_label.setStyleSheet("font-size:11px;color:#c2cad5;border:0;background:transparent;")
             details.addWidget(tag_label)
@@ -2601,6 +2603,25 @@ class ComicReader(QMainWindow):
         if hasattr(self, "library_search_edit"):
             self._apply_library_search(self.library_search_edit.text())
 
+    @staticmethod
+    def _comic_volume_sort_key(path: str):
+        """Sort comic files by volume/chapter number; use natural filename order as fallback."""
+        name = Path(path).stem
+        patterns = (
+            r"(?i)(?:volume|vol\.?|第)\s*(\d+(?:\.\d+)?)\s*(?:卷)?",
+            r"(?i)(?:chapter|chap\.?|ch\.?|第)\s*(\d+(?:\.\d+)?)\s*(?:话|話|章)?",
+            r"(?i)(\d+(?:\.\d+)?)\s*(?:卷|话|話|章)",
+        )
+        for pattern in patterns:
+            match = re.search(pattern, name)
+            if match:
+                try:
+                    number = float(match.group(1))
+                    return (0, number, natural_key(name))
+                except ValueError:
+                    pass
+        return (1, 0.0, natural_key(name))
+
     def _show_series_page(self):
         if not self.series_root:
             return
@@ -2609,6 +2630,7 @@ class ComicReader(QMainWindow):
         self._clear_grid(self.volume_grid)
         files = [p for p in self.series_items if is_comic_archive(p)
                  and not is_hidden_path(p, self._library_data.get("hidden_paths", []))]
+        files.sort(key=self._comic_volume_sort_key)
         self.series_cbz_list.clear()
         for path in files:
             entry = QListWidgetItem(Path(path).stem)
@@ -3461,6 +3483,30 @@ class ComicReader(QMainWindow):
         self._save_recent()
         self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本漫画 / {len(visible_children)} 个子目录")
 
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+            if any(Path(value).is_dir() or (Path(value).is_file() and Path(value).suffix.lower() == ".cbz") for value in paths):
+                event.acceptProposedAction()
+                return
+        event.ignore()
+
+    def dropEvent(self, event):
+        paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+        supported = [path for path in paths if path.is_dir() or (path.is_file() and path.suffix.lower() == ".cbz")]
+        if not supported:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        if len(supported) > 1:
+            QMessageBox.information(self, "拖放打包", "一次请拖入一个图片文件夹或 CBZ 文件。")
+            return
+        source = supported[0]
+        if source.is_dir():
+            self._pack_image_folder_path(source)
+        else:
+            self._convert_cbz_path(str(source))
+
     def pack_image_folder_as_comic(self):
         formats = ["CBX（ComicBox 原生格式，推荐）", "CBZ（通用漫画压缩格式）"]
         selected, accepted = QInputDialog.getItem(
@@ -3472,7 +3518,16 @@ class ComicReader(QMainWindow):
         folder = QFileDialog.getExistingDirectory(self, "选择要打包的图片文件夹", "")
         if not folder:
             return
-        folder_path = Path(folder)
+        self._pack_image_folder_path(Path(folder), output_format)
+
+    def _pack_image_folder_path(self, folder_path: Path, output_format: str | None = None):
+        folder_path = Path(folder_path)
+        if output_format is None:
+            formats = ["CBX（ComicBox 原生格式，推荐）", "CBZ（通用漫画压缩格式）"]
+            selected, accepted = QInputDialog.getItem(self, "选择漫画格式", "打包格式（默认 CBX 原生格式）:", formats, 0, False)
+            if not accepted:
+                return
+            output_format = "CBX" if selected.startswith("CBX") else "CBZ"
         suffix = ".cbx" if output_format == "CBX" else ".cbz"
         suggested = str(folder_path.parent / f"{folder_path.name}{suffix}")
         file_filter = "CBX 漫画（*.cbx）" if output_format == "CBX" else "CBZ 漫画（*.cbz）"
@@ -3554,9 +3609,15 @@ class ComicReader(QMainWindow):
     def convert_cbz_to_cbx_dialog(self):
         """Convert a selected CBZ into ComicBox native CBX format."""
         source, _ = QFileDialog.getOpenFileName(self, "选择要转换的 CBZ", "", "Comic archives (*.cbz)")
-        if not source:
+        if source:
+            self._convert_cbz_path(source)
+
+    def _convert_cbz_path(self, source: str):
+        source_path = Path(source)
+        if source_path.suffix.lower() != ".cbz" or not source_path.is_file():
+            QMessageBox.warning(self, "无法转换", "请拖入有效的 CBZ 文件。")
             return
-        if Path(source).with_suffix(".cbx").exists():
+        if source_path.with_suffix(".cbx").exists():
             QMessageBox.warning(self, "无法转换", "同名 CBX 已存在；为防止覆盖，不会执行转换。")
             return
         answer = QMessageBox.question(
@@ -3568,7 +3629,7 @@ class ComicReader(QMainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         self.work_status.setText("● 正在转换 CBX…")
-        worker = CBXConvertWorker(source)
+        worker = CBXConvertWorker(str(source_path))
         worker.signals.finished.connect(self._cbx_conversion_finished)
         self._cbx_worker = worker
         self._pool.start(worker)

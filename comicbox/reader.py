@@ -21,7 +21,7 @@ from .cbx import convert_cbz_to_cbx, is_comic_archive, validate_cbx, read_cbx, u
 from .catalog import ComicCatalog
 from .library_modes import manual_mode_entries, hidden_path_key, is_hidden_path, filter_hidden_entries
 from PySide6.QtCore import (
-    QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings, QRect,
+    QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings, QRect, QEvent,
     QKeyCombination, Signal, Slot,
 )
 from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
@@ -1277,7 +1277,7 @@ class ComicReader(QMainWindow):
         self.reader_volume_list = QListWidget()
         self.reader_volume_list.setMinimumWidth(170)
         self.reader_volume_list.setMaximumWidth(260)
-        self.reader_volume_list.setIconSize(QSize(42, 58))
+        self.reader_volume_list.setIconSize(QSize(54, 72))
         self.reader_volume_list.setSpacing(4)
         self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
@@ -2126,6 +2126,9 @@ class ComicReader(QMainWindow):
         self.reader_splitter.setSizes([220, max(1, self.width() - 220)])
         QTimer.singleShot(0, self._refresh_reader_shelf)
         self.stack.setCurrentWidget(self.reader_page)
+        # Arrow keys must work even when the thumbnail strip or shelf list has focus.
+        for widget in [self.reader_page, *self.reader_page.findChildren(QWidget)]:
+            widget.installEventFilter(self)
         self.page_label.setText("正在快速打开漫画…")
         # Quick-reader shortcuts are intentionally local to this isolated mode.
         quick_shortcuts = ((Qt.Key.Key_Space, self._toggle_slideshow),
@@ -2143,12 +2146,7 @@ class ComicReader(QMainWindow):
         shelf_toggle.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         shelf_toggle.triggered.connect(self._toggle_reader_shelf)
         self.addAction(shelf_toggle)
-        for key, delta in ((Qt.Key.Key_Up, -1), (Qt.Key.Key_Down, 1)):
-            action = QAction(self)
-            action.setShortcut(QKeySequence(key))
-            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
-            action.triggered.connect(lambda value=delta: self._reader_shelf_step(value))
-            self.addAction(action)
+        # Up/Down are handled by eventFilter on Reader child widgets below.
         QTimer.singleShot(0, self._open_standalone_source)
 
     def _open_standalone_source(self):
@@ -2596,6 +2594,26 @@ class ComicReader(QMainWindow):
         unique = {os.path.normcase(os.path.abspath(value)): value for value in candidates}
         return sorted(unique.values(), key=lambda value: natural_key(str(Path(value).name)))
 
+    def _reader_shelf_label(self, path: str) -> str:
+        """Return the metadata-oriented label used beside each shelf cover."""
+        source = Path(path)
+        if source.suffix.lower() == ".cbx":
+            try:
+                manifest, _ = read_cbx(source)
+                return recent_display_name(manifest, source)
+            except Exception:
+                pass
+        metadata = self._library_data.get("cbz_metadata", {}).get(str(source), {})
+        if isinstance(metadata, dict):
+            parts = []
+            for key in ("title", "custom_name", "number"):
+                value = str(metadata.get(key, "") or "").strip()
+                if value and value.casefold() not in {part.casefold() for part in parts}:
+                    parts.append(value)
+            if parts:
+                return "_".join(parts)
+        return source.stem
+
     def _refresh_reader_shelf(self):
         if not hasattr(self, "reader_volume_list"):
             return
@@ -2604,9 +2622,12 @@ class ComicReader(QMainWindow):
         self.reader_volume_list.clear()
         current = os.path.normcase(os.path.abspath(self.archive_path or self._standalone_path or ""))
         for path in self._reader_shelf_paths:
-            item = QListWidgetItem(Path(path).stem)
+            # Show the archive's first page/cover on the left and its metadata label on the right.
+            cover = self._volume_cover_pixmap(path, QSize(54, 72))
+            item = QListWidgetItem(QIcon(cover) if not cover.isNull() else QIcon(), self._reader_shelf_label(path))
             item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setToolTip(path)
+            item.setToolTip(f"{self._reader_shelf_label(path)}\n{path}")
+            item.setSizeHint(QSize(220, 86))
             self.reader_volume_list.addItem(item)
             if os.path.normcase(os.path.abspath(path)) == current:
                 self.reader_volume_list.setCurrentItem(item)
@@ -3798,6 +3819,23 @@ class ComicReader(QMainWindow):
         self.reader_header.show()
         self.volume_sidebar.setVisible(not self._sidebar_collapsed)
         self.statusBar().show()
+
+    def eventFilter(self, watched, event):
+        """Route Up/Down to comic navigation from any Reader child widget."""
+        if (self._standalone_mode and self.stack.currentWidget() == self.reader_page
+                and event.type() == QEvent.Type.KeyPress
+                and not (event.modifiers() & (Qt.KeyboardModifier.ControlModifier
+                                              | Qt.KeyboardModifier.AltModifier
+                                              | Qt.KeyboardModifier.MetaModifier))):
+            if event.key() == Qt.Key.Key_Up:
+                self._reader_shelf_step(-1)
+                event.accept()
+                return True
+            if event.key() == Qt.Key.Key_Down:
+                self._reader_shelf_step(1)
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
 
     def keyPressEvent(self, event):
         if self.stack.currentWidget() == self.reader_page and not (event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier)):

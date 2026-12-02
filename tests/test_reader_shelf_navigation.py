@@ -38,3 +38,24 @@ def test_webp_file_association_is_optional_and_targets_reader():
     assert 'Name: "webpassoc"' in installer
     assert 'ComicBoxReader\\ComicBoxReader.exe' in installer
     assert 'Tasks: webpassoc' in installer
+
+
+def test_reader_shelf_items_include_cover_and_metadata_label():
+    source = Path('comicbox/reader.py').read_text(encoding='utf-8')
+    assert 'def _reader_shelf_label(self, path: str) -> str:' in source
+    assert 'manifest, _ = read_cbx(source)' in source
+    assert 'recent_display_name(manifest, source)' in source
+    assert 'self._volume_cover_pixmap(path, QSize(54, 72))' in source
+    assert 'QListWidgetItem(QIcon(cover)' in source
+    assert 'item.setSizeHint(QSize(220, 86))' in source
+
+
+def test_reader_up_down_keys_are_intercepted_from_child_widgets():
+    source = Path('comicbox/reader.py').read_text(encoding='utf-8')
+    assert 'for widget in [self.reader_page, *self.reader_page.findChildren(QWidget)]:' in source
+    assert 'widget.installEventFilter(self)' in source
+    block = source[source.index('def eventFilter(self, watched, event):'):source.index('def keyPressEvent(self, event):')]
+    assert 'Qt.Key.Key_Up' in block
+    assert 'Qt.Key.Key_Down' in block
+    assert 'self._reader_shelf_step(-1)' in block
+    assert 'self._reader_shelf_step(1)' in block

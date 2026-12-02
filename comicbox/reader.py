@@ -1288,7 +1288,6 @@ class ComicReader(QMainWindow):
         self.reader_volume_list.setGridSize(QSize(218, 232))
         self.reader_volume_list.setSpacing(5)
         self.reader_volume_list.setWordWrap(False)
-        self.reader_volume_list.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.reader_volume_list.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)

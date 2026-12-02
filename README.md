@@ -1,4 +1,4 @@
-# ComicBox v0.3.44
+# ComicBox v0.3.45
 
 ## v0.3.39 — 优化模式 C 手动选择入口
 
@@ -211,3 +211,10 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 ## v0.3.44 需求20：Reader 漫画切换侧栏
 
 Reader 增加左侧漫画列表：主程序启动时使用当前漫画所属漫画库，资源管理器直接启动时使用同目录下的 CBX/CBZ。支持点击切换、Up/Down 切换以及 Ctrl+D 显示/隐藏列表。
+
+
+## v0.3.45 Reader 修正
+
+- Reader 漫画列表统一限定为当前打开文件所在目录中的 CBX/CBZ，不再显示整个漫画库。
+- Reader 支持多窗口并行；主程序仍保持单实例。
+- Reader 可直接打开 WEBP 等常见图片文件；安装程序提供可选 WEBP 文件关联。

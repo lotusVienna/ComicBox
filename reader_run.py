@@ -7,7 +7,6 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from comicbox.reader import ComicReader
-from comicbox.single_instance import SingleInstanceGuard
 
 
 def resource_path(relative_path: str) -> str:
@@ -17,36 +16,18 @@ def resource_path(relative_path: str) -> str:
 
 def main() -> int:
     args = sys.argv[1:]
-    archive_path = next((arg for arg in args if arg.lower().endswith((".cbz", ".cbx"))), None)
-    library_root = None
-    if "--library-root" in args:
-        index = args.index("--library-root")
-        if index + 1 < len(args):
-            library_root = args[index + 1]
+    archive_path = next((arg for arg in args if Path(arg).suffix.lower() in {".cbz", ".cbx", ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}), None)
     if not archive_path or not Path(archive_path).is_file():
         app = QApplication(sys.argv[:1])
-        QMessageBox.information(None, "ComicBox Reader", "请通过双击 CBZ/CBX 文件或从 ComicBox 漫画库打开漫画。")
+        QMessageBox.information(None, "ComicBox Reader", "请通过双击 CBX、CBZ 或支持的图片文件打开漫画。")
         return 2
     app = QApplication(sys.argv[:1])
     app.setApplicationName("ComicBox")
-    guard = SingleInstanceGuard(instance_name="reader")
-    if not guard.is_primary:
-        return 0
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
-    window = ComicReader(standalone_path=archive_path, library_root=library_root)
+    window = ComicReader(standalone_path=archive_path)
     window.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
     window.show()
 
-    def activate_existing_window():
-        if window.isMinimized():
-            window.showNormal()
-        else:
-            window.show()
-        window.raise_()
-        window.activateWindow()
-
-    guard.on_activate = activate_existing_window
-    app.aboutToQuit.connect(guard.close)
     return app.exec()
 
 

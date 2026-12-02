@@ -260,8 +260,16 @@ class ImageWorker(QRunnable):
                     self.signals.finished.emit(self.index, self.archive_path, self.mode, image, None, "")
                     return
 
+            source_path = Path(self.archive_path)
+            member_path = Path(self.member)
             if os.path.isdir(self.archive_path):
-                raw = Path(self.member).read_bytes()
+                raw = member_path.read_bytes()
+            elif (source_path.suffix.lower() in IMAGE_EXTENSIONS
+                  and source_path.is_file()
+                  and os.path.abspath(source_path) == os.path.abspath(member_path)):
+                # A standalone image (including WEBP) is a one-page Reader source,
+                # not a ZIP archive. Read its bytes directly.
+                raw = source_path.read_bytes()
             else:
                 with zipfile.ZipFile(self.archive_path, "r") as archive:
                     raw = archive.read(self.member)
@@ -2098,7 +2106,7 @@ class ComicReader(QMainWindow):
             self._refresh_recent()
 
     def _configure_standalone_reader(self):
-        """A minimal CBZ-only branch launched by Windows Explorer file association."""
+        """A minimal archive/image Reader launched by Windows Explorer or the main app."""
         self.setWindowTitle(f"ComicBox Reader - {Path(self._standalone_path).name}")
         # The standalone reader is intentionally isolated from library controls.
         # No library Refresh button is created on the Reader page.
@@ -2114,7 +2122,7 @@ class ComicReader(QMainWindow):
         self.reader_splitter.setCollapsible(0, True)
         self.reader_splitter.setStretchFactor(1, 1)
         self._sidebar_collapsed = False
-        self.reader_shelf_title.setText("同目录漫画" if not self._reader_library_root else "漫画库")
+        self.reader_shelf_title.setText("同目录漫画")
         self.reader_splitter.setSizes([220, max(1, self.width() - 220)])
         QTimer.singleShot(0, self._refresh_reader_shelf)
         self.stack.setCurrentWidget(self.reader_page)
@@ -2141,7 +2149,18 @@ class ComicReader(QMainWindow):
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             action.triggered.connect(lambda value=delta: self._reader_shelf_step(value))
             self.addAction(action)
-        QTimer.singleShot(0, lambda: self._open_cbz_async(self._standalone_path))
+        QTimer.singleShot(0, self._open_standalone_source)
+
+    def _open_standalone_source(self):
+        """Open an archive or a standalone supported image in this Reader window."""
+        if not self._standalone_path:
+            return
+        source = Path(self._standalone_path)
+        if source.suffix.lower() in IMAGE_EXTENSIONS and source.is_file() and not is_comic_archive(source):
+            self._load_pages(str(source), [str(source)])
+            self._refresh_reader_shelf()
+        else:
+            self._open_cbz_async(str(source))
 
     def _direct_cbz(self, folder: str | Path) -> list[Path]:
         path = Path(folder)
@@ -2521,23 +2540,17 @@ class ComicReader(QMainWindow):
         self.stack.setCurrentWidget(self.series_page)
 
     def _launch_reader_process(self, path: str) -> bool:
-        """Launch the isolated ComicBox Reader process for a CBZ/CBX archive."""
+        """Launch a separate Reader window for an archive or supported image file."""
         target = str(Path(path).resolve())
-        if not Path(target).is_file() or not is_comic_archive(target):
-            QMessageBox.warning(self, "无法打开漫画", "找不到 CBZ/CBX 文件。")
+        target_path = Path(target)
+        supported_source = is_comic_archive(target) or target_path.suffix.lower() in IMAGE_EXTENSIONS
+        if not target_path.is_file() or not supported_source:
+            QMessageBox.warning(self, "无法打开漫画", "找不到支持的 CBX、CBZ 或图片文件。")
             return False
         try:
-            library_root = None
-            for root_value in self._library_data.get("roots", []):
-                try:
-                    target_path = Path(target)
-                    root_path = Path(root_value).resolve()
-                    target_path.relative_to(root_path)
-                    if library_root is None or len(str(root_path)) > len(str(Path(library_root))):
-                        library_root = str(root_path)
-                except (ValueError, OSError, TypeError):
-                    continue
-            extra_args = ["--library-root", library_root] if library_root else []
+            # Reader determines its shelf from the opened file's parent folder.
+            # Passing a library root would incorrectly expand the shelf to the whole library.
+            extra_args = []
             if getattr(sys, "frozen", False):
                 app_dir = Path(sys.executable).parent
                 # Reader is packaged as onedir to avoid PyInstaller onefile extraction on every launch.
@@ -2567,25 +2580,19 @@ class ComicReader(QMainWindow):
             self._launch_reader_process(path)
 
     def _reader_shelf_candidates(self) -> list[str]:
-        """Return comics in the active library root, or beside an Explorer-opened archive."""
-        current = Path(self.archive_path or self._standalone_path or "").resolve()
-        if self._reader_library_root:
-            root = Path(self._reader_library_root)
-            candidates: list[str] = []
-            # Reuse the main application's directory index to avoid a blocking NAS walk.
-            for folder, record in self._directory_index.items():
-                try:
-                    Path(folder).relative_to(root)
-                except (ValueError, OSError):
-                    continue
-                for value in record.get("own_files", []):
-                    if Path(value).is_file() and is_comic_archive(value):
-                        candidates.append(str(Path(value).resolve()))
-            # A directly opened file must remain visible even if the cached index is stale.
-            if current.is_file() and is_comic_archive(current) and str(current) not in candidates:
-                candidates.append(str(current))
-        else:
-            candidates = [str(p.resolve()) for p in self._direct_cbz(current.parent)] if current.parent.is_dir() else []
+        """Return only CBX/CBZ files beside the currently opened source.
+
+        The library root is intentionally not used here: a library can contain
+        many unrelated folders, while the Reader shelf is a local reading queue.
+        """
+        current_value = self.archive_path or self._standalone_path or ""
+        if not current_value:
+            return []
+        current = Path(current_value).resolve()
+        folder = current if current.is_dir() else current.parent
+        if not folder.is_dir():
+            return []
+        candidates = [str(path.resolve()) for path in self._direct_cbz(folder)]
         unique = {os.path.normcase(os.path.abspath(value)): value for value in candidates}
         return sorted(unique.values(), key=lambda value: natural_key(str(Path(value).name)))
 
@@ -3416,7 +3423,10 @@ class ComicReader(QMainWindow):
         self._page_pending.clear()
         self._rebuild_thumbnail_strip()
         self.reader_title_label.setText(Path(archive_path).name)
-        self.reader_volume_list.clear()
+        if self._standalone_mode:
+            self._refresh_reader_shelf()
+        else:
+            self.reader_volume_list.clear()
         self.stack.setCurrentWidget(self.reader_page)
         self._show_page()
 

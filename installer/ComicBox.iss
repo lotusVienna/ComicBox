@@ -38,6 +38,7 @@ Name: "{autodesktop}\ComicBox"; Filename: "{app}\ComicBox.exe"; IconFilename: "{
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加快捷方式："
 Name: "cbzassoc"; Description: "将 CBZ 文件关联到 ComicBox（双击直接阅读）"; GroupDescription: "文件关联："
 Name: "cbxassoc"; Description: "将 CBX 文件关联到 ComicBox（双击直接阅读）"; GroupDescription: "文件关联："
+Name: "webpassoc"; Description: "将 WEBP 图片关联到 ComicBox Reader（双击阅读）"; GroupDescription: "文件关联："
 
 [Registry]
 ; Register ComicBox as an available CBZ/CBX handler. Optional tasks make them the defaults.
@@ -53,6 +54,14 @@ Root: HKCR; Subkey: "ComicBox.CBX"; ValueType: string; ValueName: ""; ValueData:
 Root: HKCR; Subkey: "ComicBox.CBX\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\ComicBox.exe,0"
 Root: HKCR; Subkey: "ComicBox.CBX\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader\ComicBoxReader.exe"" ""%1"""
 Root: HKCR; Subkey: ".cbx"; ValueType: string; ValueName: ""; ValueData: "ComicBox.CBX"; Tasks: cbxassoc; Flags: uninsdeletevalue
+
+
+; WEBP standalone image association (optional)
+Root: HKCR; Subkey: ".webp\OpenWithProgids"; ValueType: string; ValueName: "ComicBox.WEBP"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "ComicBox.WEBP"; ValueType: string; ValueName: ""; ValueData: "ComicBox WEBP 图片"; Flags: uninsdeletekey
+Root: HKCR; Subkey: "ComicBox.WEBP\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\assets\comicbox.ico,0"
+Root: HKCR; Subkey: "ComicBox.WEBP\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\ComicBoxReader\ComicBoxReader.exe"" ""%1"""
+Root: HKCR; Subkey: ".webp"; ValueType: string; ValueName: ""; ValueData: "ComicBox.WEBP"; Tasks: webpassoc; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\ComicBox.exe"; Description: "启动 ComicBox"; Flags: postinstall nowait skipifsilent

@@ -27,7 +27,7 @@ def main():
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
 
     args = sys.argv[1:]
-    archive_arg = next((arg for arg in args if arg.lower().endswith((".cbz", ".cbx")) and Path(arg).is_file()), None)
+    archive_arg = next((arg for arg in args if Path(arg).suffix.lower() in {".cbz", ".cbx", ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"} and Path(arg).is_file()), None)
     library_root = None
     if "--library-root" in args:
         index = args.index("--library-root")

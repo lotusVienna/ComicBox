@@ -1451,9 +1451,10 @@ class ComicReader(QMainWindow):
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background:transparent; }
             QScrollBar:horizontal { height:0px; background:transparent; border:0; }
             QScrollBar::handle:horizontal { height:0px; }
-            QMenu { background:#282d35; color:#f1f3f6; border:1px solid #444c58; }
-            QMenu::item { padding:7px 24px; }
+            QMenu { background:#282d35; color:#f1f3f6; border:1px solid #444c58; padding:4px; }
+            QMenu::item { min-height:22px; padding:7px 28px 7px 30px; margin:1px 2px; border-radius:4px; }
             QMenu::item:selected { background:#3d4653; }
+            QMenu::indicator { subcontrol-origin: content; subcontrol-position: left center; left:8px; width:14px; height:14px; }
         """)
         self.stack.setCurrentWidget(self.home_page)
         self.home_header_widget.setObjectName("homeHeaderWidget")
@@ -1479,10 +1480,14 @@ class ComicReader(QMainWindow):
         browse_b.triggered.connect(lambda: self._set_browse_mode("B"))
         browse_c.triggered.connect(lambda: self._choose_manual_root())
         mode_menu = menu.addMenu("系列阅读模式")
+        mode_group = QActionGroup(mode_menu)
+        mode_group.setExclusive(True)
         continuous = mode_menu.addAction("连续阅读（自动进入下一本）")
         independent = mode_menu.addAction("独立阅读（读完返回系列）")
         continuous.setCheckable(True)
         independent.setCheckable(True)
+        mode_group.addAction(continuous)
+        mode_group.addAction(independent)
         continuous.setChecked(self.series_mode == "continuous")
         independent.setChecked(self.series_mode != "continuous")
         continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
@@ -1508,12 +1513,6 @@ class ComicReader(QMainWindow):
         current = mode or self.series_mode
         return "连续阅读 · 自动进入下一本" if current == "continuous" else "独立阅读 · 读完返回系列"
 
-    def _update_series_mode_indicator(self):
-        badge = getattr(self, "series_mode_badge", None)
-        if badge is not None:
-            badge.setText("模式：" + self._series_mode_text())
-            badge.setToolTip("当前系列阅读模式。可在右上角设置 → 系列阅读模式中切换。")
-
     def _set_series_mode(self, mode: str):
         if mode not in {"continuous", "independent"}:
             return
@@ -1523,8 +1522,6 @@ class ComicReader(QMainWindow):
         self.series_mode = mode
         self._series_record()["mode"] = mode
         self._save_library_data()
-        self._update_series_mode_indicator()
-        self.status.setText("当前系列阅读模式：" + self._series_mode_text())
         # Rebuild the menu so its check mark always reflects the active mode.
         if hasattr(self, "series_settings_button"):
             self.series_settings_button.setMenu(self._create_settings_menu())
@@ -3118,31 +3115,58 @@ class ComicReader(QMainWindow):
 
         dialog = QDialog(self)
         dialog.setWindowTitle("选择系列封面")
-        dialog.resize(760, 560)
+        dialog.resize(860, 640)
+        dialog.setMinimumSize(680, 480)
+        dialog.setStyleSheet("""
+            QDialog { background:#202329; color:#e8ebf0; }
+            QTabWidget::pane { border:1px solid #3b4654; border-radius:7px; top:-1px; background:#202329; }
+            QTabBar::tab { background:#292e36; color:#aeb8c6; border:1px solid #3b4654; padding:9px 18px; margin-right:4px; border-top-left-radius:6px; border-top-right-radius:6px; }
+            QTabBar::tab:selected { background:#343c48; color:#ffffff; border-bottom-color:#343c48; }
+            QLabel#coverPickerHint { color:#aeb8c6; padding:5px 2px; }
+            QListWidget#localCoverList, QListWidget { background:#171c23; border:1px solid #3b4654; border-radius:7px; padding:8px; }
+            QListWidget::item { color:#e8ebf0; border:1px solid transparent; border-radius:6px; padding:5px; }
+            QListWidget::item:hover { background:#2b333e; border-color:#4b5869; }
+            QListWidget::item:selected { background:#354354; border-color:#54aeea; }
+            QLineEdit { background:#171c23; color:#f2f4f8; border:1px solid #4b5869; border-radius:6px; padding:8px 10px; }
+            QPushButton { background:#303640; color:#f2f4f8; border:1px solid #414a57; border-radius:6px; padding:7px 14px; }
+            QPushButton:hover { background:#3d4653; border-color:#687587; }
+        """)
         layout = QVBoxLayout(dialog)
         tabs = QTabWidget(dialog)
         local_page = QWidget(dialog)
         local_layout = QVBoxLayout(local_page)
+        local_intro = QLabel("本地封面 · 当前系列目录中的图片。双击任意图片即可设为封面。")
+        local_intro.setObjectName("coverPickerHint")
+        local_layout.addWidget(local_intro)
         local_list = QListWidget(local_page)
+        local_list.setObjectName("localCoverList")
         local_list.setViewMode(QListWidget.ViewMode.IconMode)
-        local_list.setIconSize(QSize(140, 180))
-        local_list.setGridSize(QSize(160, 220))
+        local_list.setMovement(QListWidget.Movement.Static)
+        local_list.setFlow(QListWidget.Flow.LeftToRight)
+        local_list.setWrapping(True)
+        local_list.setIconSize(QSize(132, 176))
+        local_list.setGridSize(QSize(158, 218))
         local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        local_list.setSpacing(8)
+        local_list.setSpacing(10)
+        local_list.setUniformItemSizes(True)
         try:
+            # Include every supported image in this series directory, not only
+            # files literally named cover/cover1/cover2.
             local_candidates = [p for p in Path(target_folder).iterdir()
-                                if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
-                                and re.fullmatch(r"cover(?:[_ -]?\d+)?", p.stem, re.IGNORECASE)]
+                                if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
         except OSError:
             local_candidates = []
-        local_candidates.sort(key=lambda p: (0 if p.stem.casefold() == "cover" else int(re.search(r"\d+", p.stem).group()) if re.search(r"\d+", p.stem) else 0, natural_key(p.name)))
+        local_candidates.sort(key=lambda p: natural_key(p.name))
         for candidate in local_candidates:
             pix = QPixmap(str(candidate))
             if not pix.isNull():
                 item = QListWidgetItem(QIcon(pix), candidate.name)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
                 item.setData(Qt.ItemDataRole.UserRole, str(candidate))
-                item.setToolTip(str(candidate))
+                item.setToolTip(f"{candidate.name}\n{pix.width()} × {pix.height()}")
                 local_list.addItem(item)
+        if not local_candidates:
+            local_intro.setText("本地封面 · 当前系列目录中没有找到 JPG、PNG、WEBP 或 BMP 图片。")
         local_layout.addWidget(local_list, 1)
         online_page = QWidget(dialog)
         online_layout = QVBoxLayout(online_page)
@@ -3414,7 +3438,7 @@ class ComicReader(QMainWindow):
         self._current_folder = target
         self.series_root = target
         record = self._series_record()
-        self._choose_series_cover_if_needed(target)
+        # Do not interrupt navigation with a cover-selection dialog.
         mode = record.get("mode")
         if not mode:
             parsed = [re.match(r"^(.*?)(\d+)([^0-9]*)$", p.stem) for p in cbz_paths]
@@ -3425,7 +3449,6 @@ class ComicReader(QMainWindow):
             mode = "continuous" if same_series and consecutive else "independent"
             record["mode"] = mode
         self.series_mode = mode
-        self._update_series_mode_indicator()
         cbz_files = [str(p) for p in cbz_paths]
         order = record.get("order", [])
         if order:
@@ -3435,10 +3458,7 @@ class ComicReader(QMainWindow):
         self._show_series_page()
         self._recent = [target] + [p for p in self._recent if p != target]
         self._save_recent()
-        self.status.setText(
-            f"目录：{folder_path.name}    {len(cbz_files)} 本漫画 / {len(visible_children)} 个子目录    "
-            f"当前模式：{self._series_mode_text()}"
-        )
+        self.status.setText(f"目录：{folder_path.name}    {len(cbz_files)} 本漫画 / {len(visible_children)} 个子目录")
 
     def pack_image_folder_as_comic(self):
         formats = ["CBX（ComicBox 原生格式，推荐）", "CBZ（通用漫画压缩格式）"]

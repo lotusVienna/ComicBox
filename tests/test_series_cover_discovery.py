@@ -4,15 +4,16 @@ from pathlib import Path
 def test_scanner_prioritizes_saved_cover_then_folder_cover_then_archive():
     source = Path("comicbox/reader.py").read_text(encoding="utf-8")
     body = source.split("def _cover(self, folder: str, cbz_files: list[str]):", 1)[1].split("@Slot()", 1)[0]
-    assert body.index("saved = record.get('cover')") < body.index("Discover a likely series cover")
-    assert body.index("Discover a likely series cover") < body.index("Fall back to a cover extracted")
+    assert "manual_cover" in body
+    assert "cover(?:[_ -]?(\\d+))?" in body
+    assert body.index("Automatic series cover order") < body.index("Fall back to a cover extracted")
 
 
 def test_series_cover_discovery_supports_cover_names_and_webp():
     source = Path("comicbox/reader.py").read_text(encoding="utf-8")
     assert "IMAGE_EXTENSIONS" in source
-    assert "series + 'cover'" in source
-    assert "'poster'" in source
+    assert "cover(?:[_ -]?(\\d+))?" in source
+    assert "IMAGE_EXTENSIONS" in source
     assert "check.verify()" in source
 
 

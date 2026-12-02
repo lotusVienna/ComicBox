@@ -19,10 +19,20 @@ class SingleInstanceGuard(QObject):
     SERVER_NAME = "ComicBox.SingleInstance.v1"
     SHARED_MEMORY_KEY = "ComicBox.SingleInstance.SharedMemory.v1"
 
-    def __init__(self, on_activate: Callable[[], None] | None = None, parent=None):
+    def __init__(
+        self,
+        on_activate: Callable[[], None] | None = None,
+        parent=None,
+        instance_name: str = "main",
+    ):
         super().__init__(parent)
         self.on_activate = on_activate
-        self.shared_memory = QSharedMemory(self.SHARED_MEMORY_KEY, self)
+        # The main library UI and the independent Reader are separate process
+        # roles. Each role is single-instance, but they must not block each other.
+        suffix = "".join(ch for ch in str(instance_name) if ch.isalnum() or ch in "._-") or "main"
+        self.server_name = f"{self.SERVER_NAME}.{suffix}"
+        self.shared_memory_key = f"{self.SHARED_MEMORY_KEY}.{suffix}"
+        self.shared_memory = QSharedMemory(self.shared_memory_key, self)
         self.server = QLocalServer(self)
         self.server.newConnection.connect(self._accept_connections)
 
@@ -37,13 +47,14 @@ class SingleInstanceGuard(QObject):
         if not self.server.listen(self.SERVER_NAME):
             # The shared-memory lock proves we are the only live primary process,
             # so a leftover local-server endpoint can safely be removed.
-            QLocalServer.removeServer(self.SERVER_NAME)
-            self.server.listen(self.SERVER_NAME)
+            QLocalServer.removeServer(self.server_name)
+            self.server.listen(self.server_name)
 
     @classmethod
-    def notify_existing_instance(cls, timeout_ms: int = 1000) -> bool:
+    def notify_existing_instance(cls, timeout_ms: int = 1000, instance_name: str = "main") -> bool:
+        suffix = "".join(ch for ch in str(instance_name) if ch.isalnum() or ch in "._-") or "main"
         socket = QLocalSocket()
-        socket.connectToServer(cls.SERVER_NAME, QIODevice.OpenModeFlag.WriteOnly)
+        socket.connectToServer(f"{cls.SERVER_NAME}.{suffix}", QIODevice.OpenModeFlag.WriteOnly)
         if not socket.waitForConnected(timeout_ms):
             return False
         socket.write(b"ACTIVATE\n")
@@ -70,6 +81,6 @@ class SingleInstanceGuard(QObject):
     def close(self) -> None:
         if self.server.isListening():
             self.server.close()
-            QLocalServer.removeServer(self.SERVER_NAME)
+            QLocalServer.removeServer(self.server_name)
         if self.shared_memory.isAttached():
             self.shared_memory.detach()

@@ -29,7 +29,7 @@ def main() -> int:
         return 2
     app = QApplication(sys.argv[:1])
     app.setApplicationName("ComicBox")
-    guard = SingleInstanceGuard()
+    guard = SingleInstanceGuard(instance_name="reader")
     if not guard.is_primary:
         return 0
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))

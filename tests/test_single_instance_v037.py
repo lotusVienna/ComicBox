@@ -11,7 +11,7 @@ def test_title_uses_single_line_elision():
 def test_shared_memory_is_authoritative_single_instance_lock():
     guard = (ROOT / "comicbox" / "single_instance.py").read_text(encoding="utf-8")
     main = (ROOT / "comicbox" / "main.py").read_text(encoding="utf-8")
-    assert "QSharedMemory(self.SHARED_MEMORY_KEY, self)" in guard
+    assert "QSharedMemory(self.shared_memory_key, self)" in guard
     assert "self.shared_memory.create(1)" in guard
     assert "self.shared_memory.detach()" in guard
     assert main.index("guard = SingleInstanceGuard()") < main.index("window = ComicReader(")

@@ -11,14 +11,13 @@ def test_cover_picker_is_manual_and_local_images_are_all_listed():
     assert "self._choose_series_cover_if_needed(target)" not in source
 
 
-def test_series_mode_is_only_marked_in_menu():
+def test_series_mode_is_shown_in_bottom_left_not_as_menu_checkmark():
     source = Path("comicbox/reader.py").read_text(encoding="utf-8")
-    assert "QActionGroup" in source
-    assert "mode_group.setExclusive(True)" in source
-    assert "continuous.setCheckable(True)" in source
-    assert "independent.setCheckable(True)" in source
-    assert 'continuous.setChecked(self.series_mode == "continuous")' in source
-    assert 'independent.setChecked(self.series_mode != "continuous")' in source
+    assert "QActionGroup" not in source
+    assert "continuous.setCheckable(True)" not in source
+    assert "independent.setCheckable(True)" not in source
+    assert 'self.statusBar().addWidget(self.series_mode_status, 0)' in source
+    assert 'self._update_series_mode_status()' in source
+    assert 'label.setText(f"当前模式：{text}")' in source
     assert "series_mode_badge" not in source
     assert "当前系列阅读模式：" not in source
-    assert "当前模式：{self._series_mode_text()}" not in source

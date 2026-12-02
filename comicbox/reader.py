@@ -24,7 +24,7 @@ from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings, QRect, QEvent,
     QKeyCombination, Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QActionGroup, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget, QTabWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
@@ -1416,6 +1416,10 @@ class ComicReader(QMainWindow):
             )
         )
 
+        self.series_mode_status = QLabel("当前模式：连续阅读")
+        self.series_mode_status.setMinimumWidth(150)
+        self.series_mode_status.setStyleSheet("color:#aeb8c6; padding:0 10px 0 4px; border:0;")
+        self.statusBar().addWidget(self.series_mode_status, 0)
         self.status = QLabel("添加一个系列文件夹开始使用 ComicBox")
         self.statusBar().addWidget(self.status, 1)
         self.work_status = QLabel("● 就绪")
@@ -1452,9 +1456,8 @@ class ComicReader(QMainWindow):
             QScrollBar:horizontal { height:0px; background:transparent; border:0; }
             QScrollBar::handle:horizontal { height:0px; }
             QMenu { background:#282d35; color:#f1f3f6; border:1px solid #444c58; padding:4px; }
-            QMenu::item { min-height:22px; padding:7px 28px 7px 30px; margin:1px 2px; border-radius:4px; }
+            QMenu::item { min-height:22px; padding:7px 28px 7px 14px; margin:1px 2px; border-radius:4px; }
             QMenu::item:selected { background:#3d4653; }
-            QMenu::indicator { subcontrol-origin: content; subcontrol-position: left center; left:8px; width:14px; height:14px; }
         """)
         self.stack.setCurrentWidget(self.home_page)
         self.home_header_widget.setObjectName("homeHeaderWidget")
@@ -1480,16 +1483,9 @@ class ComicReader(QMainWindow):
         browse_b.triggered.connect(lambda: self._set_browse_mode("B"))
         browse_c.triggered.connect(lambda: self._choose_manual_root())
         mode_menu = menu.addMenu("系列阅读模式")
-        mode_group = QActionGroup(mode_menu)
-        mode_group.setExclusive(True)
         continuous = mode_menu.addAction("连续阅读（自动进入下一本）")
         independent = mode_menu.addAction("独立阅读（读完返回系列）")
-        continuous.setCheckable(True)
-        independent.setCheckable(True)
-        mode_group.addAction(continuous)
-        mode_group.addAction(independent)
-        continuous.setChecked(self.series_mode == "continuous")
-        independent.setChecked(self.series_mode != "continuous")
+        # Plain actions only: mode state is shown in the bottom-left status area.
         continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
         independent.triggered.connect(lambda: self._set_series_mode("independent"))
         hidden = menu.addAction("隐藏列表…")
@@ -1513,6 +1509,12 @@ class ComicReader(QMainWindow):
         current = mode or self.series_mode
         return "连续阅读 · 自动进入下一本" if current == "continuous" else "独立阅读 · 读完返回系列"
 
+    def _update_series_mode_status(self):
+        label = getattr(self, "series_mode_status", None)
+        if label is not None:
+            text = "连续阅读" if self.series_mode == "continuous" else "独立阅读"
+            label.setText(f"当前模式：{text}")
+
     def _set_series_mode(self, mode: str):
         if mode not in {"continuous", "independent"}:
             return
@@ -1522,9 +1524,7 @@ class ComicReader(QMainWindow):
         self.series_mode = mode
         self._series_record()["mode"] = mode
         self._save_library_data()
-        # Rebuild the menu so its check mark always reflects the active mode.
-        if hasattr(self, "series_settings_button"):
-            self.series_settings_button.setMenu(self._create_settings_menu())
+        self._update_series_mode_status()
 
     def _choose_series_cover_if_needed(self, folder: str):
         """Ask the user to choose among multiple cover*.image files in a series folder."""
@@ -3449,6 +3449,7 @@ class ComicReader(QMainWindow):
             mode = "continuous" if same_series and consecutive else "independent"
             record["mode"] = mode
         self.series_mode = mode
+        self._update_series_mode_status()
         cbz_files = [str(p) for p in cbz_paths]
         order = record.get("order", [])
         if order:

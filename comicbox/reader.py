@@ -24,7 +24,7 @@ from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings, QRect, QEvent,
     QKeyCombination, Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QActionGroup, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget, QTabWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,

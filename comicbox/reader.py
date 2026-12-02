@@ -26,7 +26,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
+    QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget, QTabWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget, QDateEdit,
@@ -440,46 +440,36 @@ class LibraryScanWorker(QRunnable):
         if not record:
             record = next((value for old_key, value in self.series_data.items()
                            if series_path_key(old_key) == key and isinstance(value, dict)), {})
-        # 1) A user-selected/uploaded/online cover is authoritative and must
-        # survive every library refresh. Resolve old metadata keys by the same
-        # canonical path function used by the UI.
-        saved = record.get('cover') if isinstance(record, dict) else None
+        # Explicit user-selected covers remain authoritative; automatically
+        # discovered covers are always recalculated from cover, cover1, cover2...
+        saved = record.get("manual_cover") or (record.get("cover") if record.get("cover_source") in {"manual", "online"} else None)
         if saved and Path(saved).is_file():
             try:
                 return Path(saved).read_bytes()
             except OSError:
                 pass
 
-        # 2) Discover a likely series cover stored directly in the series
-        # folder (e.g. "爱丽儿_cover.webp"). Do not choose numbered page files.
+        # Automatic series cover order: cover, cover1, cover2 ... (valid images only).
         try:
             folder_path = Path(folder)
             if folder_path.is_dir():
-                folder_name = folder_path.name.casefold()
+                def numbered_cover(path: Path):
+                    match = re.fullmatch(r"cover(?:[_ -]?(\d+))?", path.stem, re.IGNORECASE)
+                    if not match:
+                        return None
+                    return 0 if match.group(1) is None else int(match.group(1))
                 candidates = [p for p in folder_path.iterdir()
                               if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
-                              and not p.name.startswith('.')]
-                def cover_rank(path: Path):
-                    stem = path.stem.casefold()
-                    normalized = re.sub(r'[\s_-]+', '', stem)
-                    series = re.sub(r'[\s_-]+', '', folder_name)
-                    if normalized in {'cover', 'folder', 'poster', 'front', 'seriescover'}:
-                        return (0, natural_key(path.name))
-                    if normalized in {series + 'cover', series + '封面', series}:
-                        return (1, natural_key(path.name))
-                    if any(token in normalized for token in ('cover', 'poster', '封面')):
-                        return (2, natural_key(path.name))
-                    return (99, natural_key(path.name))
-                candidates.sort(key=cover_rank)
+                              and numbered_cover(p) is not None]
+                candidates.sort(key=lambda p: (numbered_cover(p), p.suffix.lower(), natural_key(p.name)))
                 for candidate in candidates:
-                    if cover_rank(candidate)[0] < 99:
-                        try:
-                            raw = candidate.read_bytes()
-                            with Image.open(io.BytesIO(raw)) as check:
-                                check.verify()
-                            return raw
-                        except Exception:
-                            continue
+                    try:
+                        raw = candidate.read_bytes()
+                        with Image.open(io.BytesIO(raw)) as check:
+                            check.verify()
+                        return raw
+                    except Exception:
+                        continue
         except OSError:
             pass
 
@@ -1231,15 +1221,6 @@ class ComicReader(QMainWindow):
         self.series_title_label = QLabel("系列")
         self.series_title_label.setStyleSheet("font-size:22px;font-weight:700;")
         series_header.addWidget(self.series_title_label, 1)
-        self.series_mode_badge = QLabel()
-        self.series_mode_badge.setObjectName("seriesModeBadge")
-        self.series_mode_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.series_mode_badge.setStyleSheet(
-            "QLabel#seriesModeBadge { color:#dcecff; background:#263b50; "
-            "border:1px solid #3b5875; border-radius:10px; padding:5px 10px; font-size:12px; }"
-        )
-        series_header.addWidget(self.series_mode_badge)
-        self._update_series_mode_indicator()
         self.series_search_edit = QLineEdit()
         self.series_search_edit.setObjectName("seriesSearchEdit")
         self.series_search_edit.setPlaceholderText("搜索名称、角色、类型、标签…")
@@ -1956,7 +1937,7 @@ class ComicReader(QMainWindow):
             edit_metadata = menu.addAction("编辑漫画信息…")
             menu.addSeparator()
         folder = str(path if path.is_dir() else path.parent)
-        search = menu.addAction("搜索封面…")
+        search = menu.addAction("选择封面…")
         upload = menu.addAction("手动上传封面…")
         hide = menu.addAction("隐藏此漫画" if path.is_file() else "隐藏此入口")
         chosen = menu.exec(global_pos)
@@ -3132,34 +3113,64 @@ class ComicReader(QMainWindow):
     def _search_cover(self, target: str | None = None):
         target_folder = str(Path(target or self.series_root or "").resolve()) if (target or self.series_root) else None
         if not target_folder:
-            QMessageBox.information(self, "搜索封面", "请先选择一个系列文件夹。")
+            QMessageBox.information(self, "选择封面", "请先选择一个系列文件夹。")
             return
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("在线搜索系列封面")
+        dialog.setWindowTitle("选择系列封面")
         dialog.resize(760, 560)
         layout = QVBoxLayout(dialog)
+        tabs = QTabWidget(dialog)
+        local_page = QWidget(dialog)
+        local_layout = QVBoxLayout(local_page)
+        local_list = QListWidget(local_page)
+        local_list.setViewMode(QListWidget.ViewMode.IconMode)
+        local_list.setIconSize(QSize(140, 180))
+        local_list.setGridSize(QSize(160, 220))
+        local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        local_list.setSpacing(8)
+        try:
+            local_candidates = [p for p in Path(target_folder).iterdir()
+                                if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+                                and re.fullmatch(r"cover(?:[_ -]?\d+)?", p.stem, re.IGNORECASE)]
+        except OSError:
+            local_candidates = []
+        local_candidates.sort(key=lambda p: (0 if p.stem.casefold() == "cover" else int(re.search(r"\d+", p.stem).group()) if re.search(r"\d+", p.stem) else 0, natural_key(p.name)))
+        for candidate in local_candidates:
+            pix = QPixmap(str(candidate))
+            if not pix.isNull():
+                item = QListWidgetItem(QIcon(pix), candidate.name)
+                item.setData(Qt.ItemDataRole.UserRole, str(candidate))
+                item.setToolTip(str(candidate))
+                local_list.addItem(item)
+        local_layout.addWidget(local_list, 1)
+        online_page = QWidget(dialog)
+        online_layout = QVBoxLayout(online_page)
         search_row = QHBoxLayout()
         query_edit = QLineEdit(Path(target_folder).name)
         query_edit.setPlaceholderText("输入系列名称或封面关键词")
         search_button = QPushButton("搜索")
         search_row.addWidget(query_edit, 1)
         search_row.addWidget(search_button)
-        layout.addLayout(search_row)
+        online_layout.addLayout(search_row)
         result_list = QListWidget()
         result_list.setViewMode(QListWidget.ViewMode.IconMode)
         result_list.setIconSize(QSize(140, 180))
         result_list.setGridSize(QSize(160, 220))
         result_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         result_list.setSpacing(8)
-        layout.addWidget(result_list, 1)
+        online_layout.addWidget(result_list, 1)
         hint = QLabel("在线搜索将在后台执行，搜索期间仍可操作其他窗口。")
-        layout.addWidget(hint)
+        online_layout.addWidget(hint)
         buttons = QDialogButtonBox()
         use_button = buttons.addButton("使用所选封面", QDialogButtonBox.ButtonRole.AcceptRole)
         buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
         buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+        online_layout.addWidget(buttons)
+        tabs.addTab(local_page, "本地封面")
+        tabs.addTab(online_page, "在线搜索")
+        layout.addWidget(tabs)
+        local_list.itemDoubleClicked.connect(lambda item: self._apply_local_series_cover(target_folder, item.data(Qt.ItemDataRole.UserRole), dialog))
         image_records = {}
         generation = {"value": 0}
 
@@ -3234,6 +3245,19 @@ class ComicReader(QMainWindow):
         query_edit.returnPressed.connect(search_images)
         use_button.clicked.connect(apply_selected)
         dialog.exec()
+
+    def _apply_local_series_cover(self, target_folder: str, cover_path: str, dialog: QDialog):
+        if not cover_path or not Path(cover_path).is_file():
+            return
+        record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
+        record["manual_cover"] = cover_path
+        record["cover"] = cover_path
+        record["cover_source"] = "manual"
+        self._save_library_data()
+        if self.series_root == target_folder:
+            self._show_series_page()
+        self._refresh_recent()
+        dialog.accept()
 
     def _upload_cover(self, target: str | None = None):
         target_folder = series_path_key(target or self.series_root) if (target or self.series_root) else None

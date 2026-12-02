@@ -1275,11 +1275,22 @@ class ComicReader(QMainWindow):
         self.reader_shelf_title = QLabel("本系列")
         sidebar_layout.addWidget(self.reader_shelf_title)
         self.reader_volume_list = QListWidget()
-        self.reader_volume_list.setMinimumWidth(170)
+        self.reader_volume_list.setMinimumWidth(190)
         self.reader_volume_list.setMaximumWidth(260)
-        self.reader_volume_list.setIconSize(QSize(54, 72))
-        self.reader_volume_list.setSpacing(4)
-        self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        # Cover above, one-line metadata title below. IconMode keeps each
+        # comic as a vertical card; Qt elides long labels with an ellipsis.
+        self.reader_volume_list.setViewMode(QListWidget.ViewMode.IconMode)
+        self.reader_volume_list.setFlow(QListWidget.Flow.TopToBottom)
+        self.reader_volume_list.setWrapping(False)
+        self.reader_volume_list.setMovement(QListWidget.Movement.Static)
+        self.reader_volume_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.reader_volume_list.setIconSize(QSize(126, 189))
+        self.reader_volume_list.setGridSize(QSize(218, 232))
+        self.reader_volume_list.setSpacing(5)
+        self.reader_volume_list.setWordWrap(False)
+        self.reader_volume_list.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.reader_volume_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
         self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.NoDragDrop)
         self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
@@ -2622,12 +2633,15 @@ class ComicReader(QMainWindow):
         self.reader_volume_list.clear()
         current = os.path.normcase(os.path.abspath(self.archive_path or self._standalone_path or ""))
         for path in self._reader_shelf_paths:
-            # Show the archive's first page/cover on the left and its metadata label on the right.
-            cover = self._volume_cover_pixmap(path, QSize(54, 72))
-            item = QListWidgetItem(QIcon(cover) if not cover.isNull() else QIcon(), self._reader_shelf_label(path))
+            # Cover is displayed above the metadata-oriented comic name.
+            # QListWidget's delegate elides long one-line labels with an ellipsis.
+            label = self._reader_shelf_label(path)
+            cover = self._volume_cover_pixmap(path, QSize(126, 189))
+            item = QListWidgetItem(QIcon(cover) if not cover.isNull() else QIcon(), label)
             item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setToolTip(f"{self._reader_shelf_label(path)}\n{path}")
-            item.setSizeHint(QSize(220, 86))
+            item.setToolTip(f"{label}\n{path}")
+            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
+            item.setSizeHint(QSize(218, 232))
             self.reader_volume_list.addItem(item)
             if os.path.normcase(os.path.abspath(path)) == current:
                 self.reader_volume_list.setCurrentItem(item)

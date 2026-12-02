@@ -45,9 +45,13 @@ def test_reader_shelf_items_include_cover_and_metadata_label():
     assert 'def _reader_shelf_label(self, path: str) -> str:' in source
     assert 'manifest, _ = read_cbx(source)' in source
     assert 'recent_display_name(manifest, source)' in source
-    assert 'self._volume_cover_pixmap(path, QSize(54, 72))' in source
-    assert 'QListWidgetItem(QIcon(cover)' in source
-    assert 'item.setSizeHint(QSize(220, 86))' in source
+    assert 'self._volume_cover_pixmap(path, QSize(126, 189))' in source
+    assert 'self.reader_volume_list.setIconSize(QSize(126, 189))' in source
+    assert 'self.reader_volume_list.setGridSize(QSize(218, 232))' in source
+    assert 'item.setSizeHint(QSize(218, 232))' in source
+    assert 'QListWidgetItem(QIcon(cover) if not cover.isNull() else QIcon(), label)' in source
+    assert 'setViewMode(QListWidget.ViewMode.IconMode)' in source
+    assert 'setTextElideMode(Qt.TextElideMode.ElideRight)' in source
 
 
 def test_reader_up_down_keys_are_intercepted_from_child_widgets():

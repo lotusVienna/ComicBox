@@ -1,4 +1,4 @@
-# ComicBox v0.3.42
+# ComicBox v0.3.43
 
 ## v0.3.39 — 优化模式 C 手动选择入口
 
@@ -206,3 +206,8 @@ Run `build_windows.bat` on Windows with Python 3 and Inno Setup 6 installed.
 ## v0.3.42 修复说明
 - 修复 Windows 打包时遗漏 `assets/sidebar`，导致首页、最近阅读、收藏三个导航图标在 EXE 中无法显示的问题。
 - `build_windows.bat` 已为 ComicBox 和 ComicBoxReader 两个构建目标添加侧边栏 PNG 资源。
+
+
+## v0.3.43 需求20：Reader 漫画切换侧栏
+
+Reader 增加左侧漫画列表：主程序启动时使用当前漫画所属漫画库，资源管理器直接启动时使用同目录下的 CBX/CBZ。支持点击切换、Up/Down 切换以及 Ctrl+D 显示/隐藏列表。

@@ -26,8 +26,14 @@ def main():
         return 0
     app.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
 
-    archive_arg = next((arg for arg in sys.argv[1:] if arg.lower().endswith((".cbz", ".cbx")) and Path(arg).is_file()), None)
-    window = ComicReader(standalone_path=archive_arg)
+    args = sys.argv[1:]
+    archive_arg = next((arg for arg in args if arg.lower().endswith((".cbz", ".cbx")) and Path(arg).is_file()), None)
+    library_root = None
+    if "--library-root" in args:
+        index = args.index("--library-root")
+        if index + 1 < len(args):
+            library_root = args[index + 1]
+    window = ComicReader(standalone_path=archive_arg, library_root=library_root)
     window.setWindowIcon(QIcon(resource_path("assets/comicbox.ico")))
     window.show()
 

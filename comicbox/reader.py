@@ -869,8 +869,10 @@ class MetadataSaveWorker(QRunnable):
 
 
 class ComicReader(QMainWindow):
-    def __init__(self, standalone_path: str | None = None):
+    def __init__(self, standalone_path: str | None = None, library_root: str | None = None):
         super().__init__()
+        self._reader_library_root = str(Path(library_root).resolve()) if library_root else None
+        self._reader_shelf_paths: list[str] = []
         self._standalone_mode = bool(standalone_path)
         self._standalone_path = os.path.abspath(os.fspath(standalone_path)) if standalone_path else None
         self.setWindowTitle("ComicBox")
@@ -1262,7 +1264,8 @@ class ComicReader(QMainWindow):
         self.volume_sidebar = QWidget()
         sidebar_layout = QVBoxLayout(self.volume_sidebar)
         sidebar_layout.setContentsMargins(10, 8, 8, 8)
-        sidebar_layout.addWidget(QLabel("本系列"))
+        self.reader_shelf_title = QLabel("本系列")
+        sidebar_layout.addWidget(self.reader_shelf_title)
         self.reader_volume_list = QListWidget()
         self.reader_volume_list.setMinimumWidth(170)
         self.reader_volume_list.setMaximumWidth(260)
@@ -1270,6 +1273,7 @@ class ComicReader(QMainWindow):
         self.reader_volume_list.setSpacing(4)
         self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
+        self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.NoDragDrop)
         self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
         self.reader_volume_list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.reader_volume_list.model().rowsMoved.connect(self._save_series_order)
@@ -2104,15 +2108,15 @@ class ComicReader(QMainWindow):
         self.sidebar_toggle_button.hide()
         self.reader_settings_button.hide()
         self.reader_title_label.setText(Path(self._standalone_path).stem)
-        self.volume_sidebar.hide()
         self.reader_header.setStyleSheet("background:#202329;")
         self._update_slideshow_button()
         self.statusBar().hide()
-        self.volume_sidebar.hide()
         self.reader_splitter.setCollapsible(0, True)
         self.reader_splitter.setStretchFactor(1, 1)
-        self.reader_splitter.setSizes([0, max(1, self.width())])
-        QTimer.singleShot(0, lambda: self.reader_splitter.setSizes([0, max(1, self.reader_splitter.width())]))
+        self._sidebar_collapsed = False
+        self.reader_shelf_title.setText("同目录漫画" if not self._reader_library_root else "漫画库")
+        self.reader_splitter.setSizes([220, max(1, self.width() - 220)])
+        QTimer.singleShot(0, self._refresh_reader_shelf)
         self.stack.setCurrentWidget(self.reader_page)
         self.page_label.setText("正在快速打开漫画…")
         # Quick-reader shortcuts are intentionally local to this isolated mode.
@@ -2125,6 +2129,17 @@ class ComicReader(QMainWindow):
             action.setShortcut(QKeySequence(key))
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
             action.triggered.connect(callback)
+            self.addAction(action)
+        shelf_toggle = QAction("显示 / 隐藏漫画列表", self)
+        shelf_toggle.setShortcut(QKeySequence("Ctrl+D"))
+        shelf_toggle.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        shelf_toggle.triggered.connect(self._toggle_reader_shelf)
+        self.addAction(shelf_toggle)
+        for key, delta in ((Qt.Key.Key_Up, -1), (Qt.Key.Key_Down, 1)):
+            action = QAction(self)
+            action.setShortcut(QKeySequence(key))
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            action.triggered.connect(lambda value=delta: self._reader_shelf_step(value))
             self.addAction(action)
         QTimer.singleShot(0, lambda: self._open_cbz_async(self._standalone_path))
 
@@ -2512,6 +2527,17 @@ class ComicReader(QMainWindow):
             QMessageBox.warning(self, "无法打开漫画", "找不到 CBZ/CBX 文件。")
             return False
         try:
+            library_root = None
+            for root_value in self._library_data.get("roots", []):
+                try:
+                    target_path = Path(target)
+                    root_path = Path(root_value).resolve()
+                    target_path.relative_to(root_path)
+                    if library_root is None or len(str(root_path)) > len(str(Path(library_root))):
+                        library_root = str(root_path)
+                except (ValueError, OSError, TypeError):
+                    continue
+            extra_args = ["--library-root", library_root] if library_root else []
             if getattr(sys, "frozen", False):
                 app_dir = Path(sys.executable).parent
                 # Reader is packaged as onedir to avoid PyInstaller onefile extraction on every launch.
@@ -2521,11 +2547,11 @@ class ComicReader(QMainWindow):
                     reader_exe = app_dir / "ComicBoxReader.exe"
                 if not reader_exe.is_file():
                     raise FileNotFoundError(f"找不到独立阅读器：{reader_exe}")
-                subprocess.Popen([str(reader_exe), target], cwd=str(reader_exe.parent), close_fds=True)
+                subprocess.Popen([str(reader_exe), target, *extra_args], cwd=str(reader_exe.parent), close_fds=True)
             else:
                 project_root = Path(__file__).resolve().parent.parent
                 reader_entry = project_root / "reader_run.py"
-                subprocess.Popen([sys.executable, str(reader_entry), target], cwd=str(project_root), close_fds=True)
+                subprocess.Popen([sys.executable, str(reader_entry), target, *extra_args], cwd=str(project_root), close_fds=True)
             self._recent = [target] + [item for item in self._recent if item != target]
             self._save_recent()
             self.status.setText(f"已在独立阅读器中打开：{Path(target).name}")
@@ -2539,6 +2565,67 @@ class ComicReader(QMainWindow):
             self.open_cbz(path)
         else:
             self._launch_reader_process(path)
+
+    def _reader_shelf_candidates(self) -> list[str]:
+        """Return comics in the active library root, or beside an Explorer-opened archive."""
+        current = Path(self.archive_path or self._standalone_path or "").resolve()
+        if self._reader_library_root:
+            root = Path(self._reader_library_root)
+            candidates: list[str] = []
+            # Reuse the main application's directory index to avoid a blocking NAS walk.
+            for folder, record in self._directory_index.items():
+                try:
+                    Path(folder).relative_to(root)
+                except (ValueError, OSError):
+                    continue
+                for value in record.get("own_files", []):
+                    if Path(value).is_file() and is_comic_archive(value):
+                        candidates.append(str(Path(value).resolve()))
+            # A directly opened file must remain visible even if the cached index is stale.
+            if current.is_file() and is_comic_archive(current) and str(current) not in candidates:
+                candidates.append(str(current))
+        else:
+            candidates = [str(p.resolve()) for p in self._direct_cbz(current.parent)] if current.parent.is_dir() else []
+        unique = {os.path.normcase(os.path.abspath(value)): value for value in candidates}
+        return sorted(unique.values(), key=lambda value: natural_key(str(Path(value).name)))
+
+    def _refresh_reader_shelf(self):
+        if not hasattr(self, "reader_volume_list"):
+            return
+        self._reader_shelf_paths = self._reader_shelf_candidates()
+        self.reader_volume_list.blockSignals(True)
+        self.reader_volume_list.clear()
+        current = os.path.normcase(os.path.abspath(self.archive_path or self._standalone_path or ""))
+        for path in self._reader_shelf_paths:
+            item = QListWidgetItem(Path(path).stem)
+            item.setData(Qt.ItemDataRole.UserRole, path)
+            item.setToolTip(path)
+            self.reader_volume_list.addItem(item)
+            if os.path.normcase(os.path.abspath(path)) == current:
+                self.reader_volume_list.setCurrentItem(item)
+                self.reader_volume_list.scrollToItem(item)
+        self.reader_volume_list.blockSignals(False)
+
+    def _reader_shelf_step(self, delta: int):
+        if self.stack.currentWidget() != self.reader_page:
+            return
+        paths = self._reader_shelf_paths
+        if not paths:
+            return
+        current = os.path.normcase(os.path.abspath(self.archive_path or ""))
+        index = next((i for i, value in enumerate(paths)
+                      if os.path.normcase(os.path.abspath(value)) == current), -1)
+        target_index = max(0, min(len(paths) - 1, (index if index >= 0 else 0) + delta))
+        if target_index != index:
+            self.open_cbz(paths[target_index])
+
+    def _toggle_reader_shelf(self):
+        self._sidebar_collapsed = not self._sidebar_collapsed
+        self.volume_sidebar.setVisible(not self._sidebar_collapsed)
+        if self._sidebar_collapsed:
+            self.reader_splitter.setSizes([0, max(1, self.reader_splitter.width())])
+        else:
+            self.reader_splitter.setSizes([220, max(1, self.reader_splitter.width() - 220)])
 
     def _reader_volume_clicked(self, item):
         path = item.data(Qt.ItemDataRole.UserRole)
@@ -3267,8 +3354,6 @@ class ComicReader(QMainWindow):
 
     @Slot(str, object, str)
     def _archive_open_finished(self, path: str, pages, error: str):
-        if self._standalone_mode and path != self._standalone_path:
-            return
         if error:
             QMessageBox.critical(self, "无法打开 CBZ", error)
             return
@@ -3308,7 +3393,10 @@ class ComicReader(QMainWindow):
         self._page_pending.clear()
         self._rebuild_thumbnail_strip()
         self.reader_title_label.setText(Path(path).stem)
-        self._update_reader_volume_list()
+        if self._standalone_mode:
+            self._refresh_reader_shelf()
+        else:
+            self._update_reader_volume_list()
         self.stack.setCurrentWidget(self.reader_page)
         if not self._standalone_mode:
             self._recent = [path] + [p for p in self._recent if p != path]
@@ -3702,6 +3790,15 @@ class ComicReader(QMainWindow):
         self.statusBar().show()
 
     def keyPressEvent(self, event):
+        if self.stack.currentWidget() == self.reader_page and not (event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier)):
+            if event.key() == Qt.Key.Key_Up:
+                self._reader_shelf_step(-1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Down:
+                self._reader_shelf_step(1)
+                event.accept()
+                return
         if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
             self._leave_fullscreen()
             event.accept()

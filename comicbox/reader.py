@@ -24,7 +24,7 @@ from PySide6.QtCore import (
     QByteArray, QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, QBuffer, QPoint, QSettings, QRect,
     QKeyCombination, Signal, Slot,
 )
-from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter
+from PySide6.QtGui import QImage, QIcon, QKeySequence, QPixmap, QAction, QShortcut, QColor, QPalette, QPainter, QPen, QPainterPath
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QLabel, QPushButton, QFileDialog, QListWidget,
     QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox, QToolBar, QSizePolicy,
@@ -45,35 +45,59 @@ def toolbar_icon(name: str) -> QIcon:
     return QIcon(str(base / "assets" / "toolbar" / f"{name}.png"))
 
 
-def sidebar_icon_pixmap(name: str) -> QPixmap:
-    """Load the sidebar PNG from the source tree or PyInstaller bundle."""
-    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
-    path = base / "assets" / "sidebar" / f"{name}.png"
-    pixmap = QPixmap(str(path))
-    return pixmap
-
-
 class SidebarNavButton(QPushButton):
-    """Paint the sidebar icon explicitly; do not rely on QPushButton's QSS icon layout."""
+    """Draw small sidebar navigation icons with native QPainter primitives.
+
+    This deliberately avoids external PNG/SVG loading: icons remain visible in
+    source runs, PyInstaller one-file builds, and onedir builds alike.
+    """
 
     def __init__(self, icon_name: str, text: str = "", parent=None):
         super().__init__(text, parent)
-        self._sidebar_pixmap = sidebar_icon_pixmap(icon_name)
+        self._sidebar_icon_name = icon_name
 
     def paintEvent(self, event):
         option = QStyleOptionButton()
         self.initStyleOption(option)
-        # Draw the native button background/state, but let us draw the icon ourselves.
         option.icon = QIcon()
         painter = QPainter(self)
         self.style().drawControl(QStyle.ControlElement.CE_PushButton, option, painter, self)
-        if not self._sidebar_pixmap.isNull():
-            icon = self._sidebar_pixmap.scaled(
-                QSize(18, 18),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            painter.drawPixmap(14, (self.height() - icon.height()) // 2, icon)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor("#cbd5e1"), 1.8)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.translate(14, (self.height() - 18) / 2)
+
+        name = self._sidebar_icon_name
+        if name == "home":
+            painter.drawLine(1, 8, 9, 1)
+            painter.drawLine(9, 1, 17, 8)
+            painter.drawLine(3, 7, 3, 17)
+            painter.drawLine(15, 7, 15, 17)
+            painter.drawLine(3, 17, 15, 17)
+            painter.drawLine(7, 17, 7, 11)
+            painter.drawLine(7, 11, 11, 11)
+            painter.drawLine(11, 11, 11, 17)
+        elif name == "history":
+            painter.drawArc(2, 2, 14, 14, 35 * 16, 300 * 16)
+            painter.drawLine(2, 2, 2, 7)
+            painter.drawLine(2, 2, 7, 2)
+            painter.drawLine(9, 4, 9, 9)
+            painter.drawLine(9, 9, 13, 11)
+        elif name == "favorite":
+            heart = QPainterPath()
+            heart.moveTo(9, 16)
+            heart.cubicTo(7, 14, 1, 9, 1, 6)
+            heart.cubicTo(1, 2, 6, 1, 9, 5)
+            heart.cubicTo(12, 1, 17, 2, 17, 6)
+            heart.cubicTo(17, 9, 11, 14, 9, 16)
+            painter.drawPath(heart)
+
+        painter.restore()
         painter.end()
 
 

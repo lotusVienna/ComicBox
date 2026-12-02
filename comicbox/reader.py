@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget, QDateEdit,
     QFrame, QMenu, QScrollBar, QKeySequenceEdit, QSpinBox, QFormLayout, QProgressDialog,
-    QStyle, QStyleOptionButton,
+    QStyle, QStyleOptionButton, QTabWidget, QTabWidget,
 )
 
 class ReaderShelfCard(QWidget):
@@ -443,7 +443,7 @@ class LibraryScanWorker(QRunnable):
         # 1) A user-selected/uploaded/online cover is authoritative and must
         # survive every library refresh. Resolve old metadata keys by the same
         # canonical path function used by the UI.
-        saved = record.get('cover') if isinstance(record, dict) else None
+        saved = record.get('cover') if isinstance(record, dict) and record.get('cover_source') in {'upload', 'online', 'manual'} else None
         if saved and Path(saved).is_file():
             try:
                 return Path(saved).read_bytes()
@@ -471,8 +471,13 @@ class LibraryScanWorker(QRunnable):
                         return (2, natural_key(path.name))
                     return (99, natural_key(path.name))
                 candidates.sort(key=cover_rank)
-                for candidate in candidates:
-                    if cover_rank(candidate)[0] < 99:
+                numbered = sorted(
+                    [p for p in candidates if re.fullmatch(r"cover\\d*", p.stem, re.IGNORECASE)],
+                    key=lambda p: (0 if p.stem.casefold() == "cover" else int(p.stem[5:]), natural_key(p.name)),
+                )
+                ordered = numbered + [p for p in candidates if p not in numbered]
+                for candidate in ordered:
+                    if candidate in numbered or cover_rank(candidate)[0] < 99:
                         try:
                             raw = candidate.read_bytes()
                             with Image.open(io.BytesIO(raw)) as check:
@@ -1491,6 +1496,11 @@ class ComicReader(QMainWindow):
         mode_menu = menu.addMenu("系列阅读模式")
         continuous = mode_menu.addAction("连续阅读（自动进入下一本）")
         independent = mode_menu.addAction("独立阅读（读完返回系列）")
+        continuous.setCheckable(True)
+        independent.setCheckable(True)
+        current_mode = getattr(self, "series_mode", "independent")
+        continuous.setChecked(current_mode == "continuous")
+        independent.setChecked(current_mode != "continuous")
         continuous.triggered.connect(lambda: self._set_series_mode("continuous"))
         independent.triggered.connect(lambda: self._set_series_mode("independent"))
         hidden = menu.addAction("隐藏列表…")
@@ -1517,7 +1527,7 @@ class ComicReader(QMainWindow):
         self.series_mode = mode
         self._series_record()["mode"] = mode
         self._save_library_data()
-        self.status.setText("阅读模式：" + ("连续阅读" if mode == "continuous" else "独立阅读"))
+        # Requirement 22: mode state is shown only by the checked menu item.
 
     def _recent_item_context_menu(self, list_widget: QListWidget, position):
         item = list_widget.itemAt(position)
@@ -1700,7 +1710,7 @@ class ComicReader(QMainWindow):
         if not isinstance(record, dict) or not record:
             record = next((value for old_key, value in series_data.items()
                            if series_path_key(old_key) == key and isinstance(value, dict)), {})
-        cover = record.get("cover") if isinstance(record, dict) else None
+        cover = record.get("cover") if isinstance(record, dict) and record.get("cover_source") in {"upload", "online", "manual"} else None
         if cover and Path(cover).is_file():
             pix = QPixmap(cover)
             if not pix.isNull():
@@ -1718,10 +1728,14 @@ class ComicReader(QMainWindow):
                 ]
                 direct_images = [p for p in folder_path.iterdir()
                                  if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+                numbered = sorted(
+                    [p for p in direct_images if re.fullmatch(r"cover\\d*", p.stem, re.IGNORECASE)],
+                    key=lambda p: (0 if p.stem.casefold() == "cover" else int(p.stem[5:]), natural_key(p.name)),
+                )
                 direct_images.sort(key=lambda p: (
-                    next((i for i, name in enumerate(preferred_names)
+                    0 if p in numbered else next((i + 1 for i, name in enumerate(preferred_names)
                           if p.stem.casefold() == name.casefold()), 99),
-                    natural_key(p.name)))
+                    numbered.index(p) if p in numbered else natural_key(p.name)))
                 for candidate in direct_images:
                     if any(candidate.stem.casefold() == name.casefold()
                            for name in preferred_names):
@@ -1877,7 +1891,7 @@ class ComicReader(QMainWindow):
             edit_metadata = menu.addAction("编辑漫画信息…")
             menu.addSeparator()
         folder = str(path if path.is_dir() else path.parent)
-        search = menu.addAction("搜索封面…")
+        search = menu.addAction("选择封面…")
         upload = menu.addAction("手动上传封面…")
         hide = menu.addAction("隐藏此漫画" if path.is_file() else "隐藏此入口")
         chosen = menu.exec(global_pos)
@@ -3058,8 +3072,39 @@ class ComicReader(QMainWindow):
 
         dialog = QDialog(self)
         dialog.setWindowTitle("在线搜索系列封面")
-        dialog.resize(760, 560)
-        layout = QVBoxLayout(dialog)
+        dialog.resize(820, 600)
+        dialog_layout = QVBoxLayout(dialog)
+        tabs = QTabWidget(dialog)
+        local_page, online_page = QWidget(), QWidget()
+        tabs.addTab(local_page, "本地封面")
+        tabs.addTab(online_page, "在线搜索")
+        dialog_layout.addWidget(tabs)
+        local_layout = QVBoxLayout(local_page)
+        local_list = QListWidget()
+        local_list.setViewMode(QListWidget.ViewMode.IconMode)
+        local_list.setIconSize(QSize(140, 180))
+        local_list.setGridSize(QSize(160, 220))
+        local_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        local_list.setSpacing(8)
+        local_layout.addWidget(local_list, 1)
+        local_layout.addWidget(QLabel("双击本地封面即可使用。"))
+        try:
+            local_candidates = [p for p in Path(target_folder).iterdir()
+                                if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+            local_candidates.sort(key=lambda p: (
+                0 if p.stem.casefold() == "cover" else
+                int(p.stem[5:]) if re.fullmatch(r"cover\\d+", p.stem, re.IGNORECASE) else 999999,
+                natural_key(p.name)))
+            for candidate in local_candidates:
+                pix = QPixmap(str(candidate))
+                if not pix.isNull():
+                    item = QListWidgetItem(QIcon(pix), candidate.name)
+                    item.setToolTip(str(candidate))
+                    local_list.addItem(item)
+        except OSError:
+            pass
+        online_layout = QVBoxLayout(online_page)
+        layout = online_layout
         search_row = QHBoxLayout()
         query_edit = QLineEdit(Path(target_folder).name)
         query_edit.setPlaceholderText("输入系列名称或封面关键词")
@@ -3151,6 +3196,20 @@ class ComicReader(QMainWindow):
             except Exception as exc:
                 QMessageBox.warning(dialog, "封面下载失败", str(exc))
 
+        def apply_local_item(item):
+            source_path = Path(item.toolTip())
+            if not source_path.is_file():
+                return
+            record = self._library_data.setdefault("series", {}).setdefault(target_folder, {})
+            record["cover"] = str(source_path)
+            record["cover_source"] = "manual"
+            self._save_library_data()
+            if self.series_root == target_folder:
+                self._show_series_page()
+            self._refresh_recent()
+            dialog.accept()
+
+        local_list.itemDoubleClicked.connect(apply_local_item)
         search_button.clicked.connect(search_images)
         query_edit.returnPressed.connect(search_images)
         use_button.clicked.connect(apply_selected)

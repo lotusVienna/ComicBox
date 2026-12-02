@@ -34,6 +34,68 @@ from PySide6.QtWidgets import (
     QStyle, QStyleOptionButton,
 )
 
+class ReaderShelfCard(QWidget):
+    """Compact vertical comic card with a 2:3 cover and an elided title."""
+
+    def __init__(self, cover: QPixmap, title: str, parent=None):
+        super().__init__(parent)
+        self._full_title = title
+        self.setObjectName("ReaderShelfCard")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(210)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(3)
+        layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+
+        self.cover_label = QLabel()
+        self.cover_label.setFixedSize(120, 180)
+        self.cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cover_label.setStyleSheet(
+            "QLabel { background:#191c21; border:0; border-radius:3px; }"
+        )
+        if cover is not None and not cover.isNull():
+            self.cover_label.setPixmap(
+                cover.scaled(
+                    self.cover_label.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+        layout.addWidget(self.cover_label, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self.title_label = QLabel()
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter)
+        self.title_label.setFixedHeight(20)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.title_label.setToolTip(title)
+        layout.addWidget(self.title_label)
+        self.setStyleSheet("""
+            QWidget#ReaderShelfCard { background: transparent; border: 1px solid transparent; border-radius: 5px; }
+            QWidget#ReaderShelfCard[selected="true"] { background: #17334b; border: 1px solid #28577b; }
+        """)
+        self._update_elided_title()
+
+    def _update_elided_title(self):
+        available = max(20, self.title_label.width() - 8)
+        self.title_label.setText(
+            self.title_label.fontMetrics().elidedText(
+                self._full_title, Qt.TextElideMode.ElideRight, available
+            )
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._update_elided_title()
+
+    def set_selected(self, selected: bool):
+        self.setProperty("selected", bool(selected))
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
+
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 ANIMATED_EXTENSIONS = {".gif", ".webp"}
 THUMB_MAX_SIZE = 48
@@ -1277,18 +1339,17 @@ class ComicReader(QMainWindow):
         self.reader_volume_list = QListWidget()
         self.reader_volume_list.setMinimumWidth(190)
         self.reader_volume_list.setMaximumWidth(260)
-        # Cover above, one-line metadata title below. IconMode keeps each
-        # comic as a vertical card; Qt elides long labels with an ellipsis.
-        self.reader_volume_list.setViewMode(QListWidget.ViewMode.IconMode)
+        # A custom ListMode card avoids IconMode's oversized grid cells and
+        # keeps the cover/title spacing compact and predictable.
+        self.reader_volume_list.setViewMode(QListWidget.ViewMode.ListMode)
         self.reader_volume_list.setFlow(QListWidget.Flow.TopToBottom)
         self.reader_volume_list.setWrapping(False)
         self.reader_volume_list.setMovement(QListWidget.Movement.Static)
         self.reader_volume_list.setResizeMode(QListWidget.ResizeMode.Adjust)
-        self.reader_volume_list.setIconSize(QSize(126, 189))
-        self.reader_volume_list.setGridSize(QSize(218, 232))
-        self.reader_volume_list.setSpacing(5)
+        self.reader_volume_list.setSpacing(4)
         self.reader_volume_list.setWordWrap(False)
-        self.reader_volume_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.reader_volume_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.reader_volume_list.currentItemChanged.connect(self._reader_shelf_current_changed)
         self.reader_volume_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.reader_volume_list.itemClicked.connect(self._reader_volume_clicked)
         self.reader_volume_list.setDragDropMode(QListWidget.DragDropMode.NoDragDrop)
@@ -2624,6 +2685,25 @@ class ComicReader(QMainWindow):
                 return "_".join(parts)
         return source.stem
 
+    def _make_reader_shelf_item(self, path: str, label: str, cover: QPixmap):
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, path)
+        item.setToolTip(f"{label}\\n{path}")
+        item.setSizeHint(QSize(170, 214))
+        card = ReaderShelfCard(cover, label)
+        self.reader_volume_list.addItem(item)
+        self.reader_volume_list.setItemWidget(item, card)
+        return item
+
+    def _reader_shelf_current_changed(self, current, previous=None):
+        for item in (previous, current):
+            if item is None:
+                continue
+            widget = self.reader_volume_list.itemWidget(item)
+            if widget is not None and hasattr(widget, "set_selected"):
+                widget.set_selected(item is current)
+
+
     def _refresh_reader_shelf(self):
         if not hasattr(self, "reader_volume_list"):
             return
@@ -2632,18 +2712,14 @@ class ComicReader(QMainWindow):
         self.reader_volume_list.clear()
         current = os.path.normcase(os.path.abspath(self.archive_path or self._standalone_path or ""))
         for path in self._reader_shelf_paths:
-            # Cover is displayed above the metadata-oriented comic name.
-            # QListWidget's delegate elides long one-line labels with an ellipsis.
             label = self._reader_shelf_label(path)
-            cover = self._volume_cover_pixmap(path, QSize(126, 189))
-            item = QListWidgetItem(QIcon(cover) if not cover.isNull() else QIcon(), label)
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            item.setToolTip(f"{label}\n{path}")
-            item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter)
-            item.setSizeHint(QSize(218, 232))
-            self.reader_volume_list.addItem(item)
+            cover = self._volume_cover_pixmap(path, QSize(120, 180))
+            item = self._make_reader_shelf_item(path, label, cover)
             if os.path.normcase(os.path.abspath(path)) == current:
                 self.reader_volume_list.setCurrentItem(item)
+                card = self.reader_volume_list.itemWidget(item)
+                if card is not None:
+                    card.set_selected(True)
                 self.reader_volume_list.scrollToItem(item)
         self.reader_volume_list.blockSignals(False)
 
@@ -2679,12 +2755,14 @@ class ComicReader(QMainWindow):
         current = str(Path(self.archive_path).resolve()) if self.archive_path and is_comic_archive(self.archive_path) else None
         for path in self.series_items:
             if Path(path).is_file() and is_comic_archive(path):
-                item = QListWidgetItem(QIcon(self._volume_cover_pixmap(path, QSize(42, 58))), Path(path).stem)
-                item.setData(Qt.ItemDataRole.UserRole, path)
-                item.setSizeHint(QSize(190, 68))
-                self.reader_volume_list.addItem(item)
+                label = self._reader_shelf_label(path)
+                cover = self._volume_cover_pixmap(path, QSize(120, 180))
+                item = self._make_reader_shelf_item(path, label, cover)
                 if current and str(Path(path).resolve()) == current:
                     self.reader_volume_list.setCurrentItem(item)
+                    card = self.reader_volume_list.itemWidget(item)
+                    if card is not None:
+                        card.set_selected(True)
         self.reader_volume_list.blockSignals(False)
 
     def _save_series_order(self, *_):

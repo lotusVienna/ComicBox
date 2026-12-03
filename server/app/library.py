@@ -1,0 +1,122 @@
+from __future__ import annotations
+import json
+import re
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+ARCHIVE_EXTENSIONS = {".cbz", ".cbx"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+IGNORED = {"thumbs.db", "desktop.ini", ".ds_store"}
+
+def natural_key(value: str):
+    return [int(part) if part.isdigit() else part.casefold()
+            for part in re.split(r"(\d+)", value)]
+
+def _safe_member(name: str) -> bool:
+    p = PurePosixPath(name)
+    return not p.is_absolute() and ".." not in p.parts and "\\" not in name
+
+def _archives(root: Path):
+    if not root.exists():
+        return
+    for path in root.rglob("*"):
+        if path.is_file() and path.suffix.lower() in ARCHIVE_EXTENSIONS:
+            # Avoid exposing hidden/system files and symlinks outside the library.
+            if any(part.startswith(".") for part in path.relative_to(root).parts):
+                continue
+            try:
+                path.resolve().relative_to(root.resolve())
+            except ValueError:
+                continue
+            yield path
+
+def _cbx_info(archive: zipfile.ZipFile, names: set[str]) -> tuple[dict, list[dict]]:
+    if "manifest.json" not in names or "index.json" not in names:
+        raise ValueError("Invalid CBX: metadata missing")
+    manifest = json.loads(archive.read("manifest.json"))
+    index = json.loads(archive.read("index.json"))
+    if manifest.get("format") != "CBX" or manifest.get("schema_version") != 1:
+        raise ValueError("Unsupported CBX schema")
+    pages = index.get("pages")
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("Invalid CBX page index")
+    safe_pages = []
+    for page in pages:
+        member = page.get("path") if isinstance(page, dict) else None
+        if not isinstance(member, str) or not member.startswith("pages/") or member not in names or not _safe_member(member):
+            raise ValueError("Invalid CBX page path")
+        safe_pages.append(page)
+    if int(manifest.get("page_count", -1)) != len(safe_pages):
+        raise ValueError("CBX page count mismatch")
+    return manifest, safe_pages
+
+def inspect_archive(path: Path, max_entries: int = 20000) -> dict[str, Any]:
+    with zipfile.ZipFile(path, "r") as archive:
+        infos = archive.infolist()
+        if len(infos) > max_entries:
+            raise ValueError("Archive contains too many entries")
+        names = {info.filename for info in infos}
+        if path.suffix.lower() == ".cbx":
+            manifest, pages = _cbx_info(archive, names)
+            title = (manifest.get("custom_name") or manifest.get("title")
+                     or manifest.get("display_name") or path.stem)
+            return {"id": path.as_posix(), "filename": path.name, "format": "CBX",
+                    "title": str(title), "page_count": len(pages),
+                    "metadata": manifest}
+        image_names = [n for n in names if not n.endswith("/")
+                       and PurePosixPath(n).suffix.lower() in IMAGE_EXTENSIONS
+                       and PurePosixPath(n).name.lower() not in IGNORED
+                       and not n.startswith("__MACOSX/") and _safe_member(n)]
+        image_names.sort(key=natural_key)
+        return {"id": path.as_posix(), "filename": path.name, "format": "CBZ",
+                "title": path.stem, "page_count": len(image_names), "metadata": {}}
+
+def list_library(root: Path, max_entries: int = 20000) -> list[dict]:
+    items = []
+    for path in _archives(root):
+        try:
+            item = inspect_archive(path, max_entries)
+            item["id"] = path.relative_to(root).as_posix()
+            items.append(item)
+        except (OSError, ValueError, zipfile.BadZipFile, KeyError, json.JSONDecodeError):
+            # One damaged archive must not prevent the rest of the library loading.
+            continue
+    return sorted(items, key=lambda x: natural_key(x["title"]))
+
+def get_page(root: Path, comic_id: str, page_number: int, max_entries: int = 20000) -> tuple[bytes, str]:
+    if not comic_id or "\\" in comic_id:
+        raise FileNotFoundError
+    relative = Path(comic_id)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise FileNotFoundError
+    path = (root / relative).resolve()
+    try:
+        path.relative_to(root.resolve())
+    except ValueError:
+        raise FileNotFoundError
+    if not path.is_file() or path.suffix.lower() not in ARCHIVE_EXTENSIONS:
+        raise FileNotFoundError
+    with zipfile.ZipFile(path, "r") as archive:
+        infos = archive.infolist()
+        if len(infos) > max_entries:
+            raise ValueError("Archive contains too many entries")
+        names = {info.filename for info in infos}
+        if path.suffix.lower() == ".cbx":
+            _, pages = _cbx_info(archive, names)
+            page = next((p for p in pages if int(p.get("number", 0)) == page_number), None)
+            member = page["path"] if page else None
+        else:
+            candidates = [n for n in names if not n.endswith("/")
+                          and PurePosixPath(n).suffix.lower() in IMAGE_EXTENSIONS
+                          and PurePosixPath(n).name.lower() not in IGNORED
+                          and not n.startswith("__MACOSX/") and _safe_member(n)]
+            candidates.sort(key=natural_key)
+            member = candidates[page_number - 1] if 1 <= page_number <= len(candidates) else None
+        if not member:
+            raise IndexError("Page not found")
+        raw = archive.read(member)
+        suffix = PurePosixPath(member).suffix.lower()
+        mime = {".jpg":"image/jpeg",".jpeg":"image/jpeg",".png":"image/png",
+                ".webp":"image/webp",".gif":"image/gif",".bmp":"image/bmp"}.get(suffix,"application/octet-stream")
+        return raw, mime

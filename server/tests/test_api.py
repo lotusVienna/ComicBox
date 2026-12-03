@@ -1,0 +1,27 @@
+from fastapi.testclient import TestClient
+from app.main import app
+from app import main
+from pathlib import Path
+import zipfile
+from io import BytesIO
+from PIL import Image
+
+def test_health():
+    client = TestClient(app)
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+def test_library_and_page_endpoint(tmp_path, monkeypatch):
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(image, "PNG")
+    with zipfile.ZipFile(tmp_path / "demo.cbz", "w") as archive:
+        archive.writestr("1.png", image.getvalue())
+    monkeypatch.setattr(main.settings, "library_root", tmp_path)
+    client = TestClient(app)
+    response = client.get("/api/library")
+    assert response.status_code == 200
+    assert response.json()["count"] == 1
+    page = client.get("/api/comics/demo.cbz/pages/1")
+    assert page.status_code == 200
+    assert page.headers["content-type"] == "image/png"

@@ -1,0 +1,32 @@
+services:
+  comicbox-server:
+    build:
+      context: ./server
+    image: lotusvienna/comicbox-server:dev
+    container_name: comicbox-server
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    environment:
+      COMICBOX_LIBRARY_ROOT: /library
+      COMICBOX_DATABASE_PATH: /data/comicbox-server.sqlite3
+    volumes:
+      # Read-only by design in alpha.1; do not change to rw yet.
+      - /mnt/MyCloudHome/Comics:/library:ro
+      - comicbox_data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    networks:
+      - comicbox
+
+volumes:
+  comicbox_data:
+
+networks:
+  comicbox:
+    driver: bridge

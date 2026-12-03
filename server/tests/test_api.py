@@ -31,3 +31,18 @@ def test_library_and_page_endpoint(tmp_path, monkeypatch):
     page = client.get("/api/comics/demo.cbz/pages/1")
     assert page.status_code == 200
     assert page.headers["content-type"] == "image/png"
+
+
+def test_web_homepage():
+    client = TestClient(app)
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "ComicBox" in response.text
+    assert '<script src="/app.js" defer></script>' in response.text
+
+
+def test_web_assets():
+    client = TestClient(app)
+    response = client.get("/app.js")
+    assert response.status_code == 200
+    assert "loadLibrary" in response.text

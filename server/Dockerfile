@@ -9,6 +9,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY web ./web
 RUN useradd --system --uid 10001 --create-home comicbox \
     && mkdir -p /data \
     && chown -R comicbox:comicbox /app /data

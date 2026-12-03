@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111318">
+  <title>ComicBox</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="ComicBox 首页"><span class="brand-mark">C</span><span>ComicBox</span></a>
+    <div class="top-actions">
+      <span id="server-status" class="status"><i></i>连接中</span>
+      <button id="refresh" class="icon-button" title="刷新漫画库" aria-label="刷新">↻</button>
+    </div>
+  </header>
+  <main id="library-view" class="page">
+    <section class="hero">
+      <div><p class="eyebrow">PERSONAL COMIC LIBRARY</p><h1>我的漫画库</h1><p class="subline">浏览 NAS 中的漫画收藏</p></div>
+      <div class="library-count"><strong id="total-count">—</strong><span>部漫画</span></div>
+    </section>
+    <section class="toolbar">
+      <label class="search"><span>⌕</span><input id="search" type="search" placeholder="搜索漫画名称…" autocomplete="off"></label>
+      <select id="sort" aria-label="排序"><option value="title">名称排序</option><option value="title-desc">名称倒序</option><option value="pages">页数从多到少</option><option value="pages-asc">页数从少到多</option></select>
+      <select id="format" aria-label="格式筛选"><option value="all">全部格式</option><option value="CBX">CBX</option><option value="CBZ">CBZ</option></select>
+    </section>
+    <div id="message" class="message" hidden></div>
+    <section id="comic-grid" class="comic-grid" aria-live="polite"></section>
+  </main>
+  <main id="detail-view" class="page" hidden>
+    <button class="back-button" id="back-library">← 返回漫画库</button>
+    <section class="detail-layout">
+      <div class="detail-cover" id="detail-cover"><span>COMIC</span></div>
+      <div class="detail-info"><p class="eyebrow">COMIC DETAILS</p><h1 id="detail-title"></h1><div id="detail-meta" class="meta-row"></div><p id="detail-description" class="description"></p><button id="start-reading" class="primary-button">开始阅读 <span>→</span></button></div>
+    </section>
+  </main>
+  <main id="reader-view" class="reader" hidden>
+    <header class="reader-bar"><button id="back-detail" class="back-button">← 返回详情</button><strong id="reader-title"></strong><div class="reader-controls"><button id="prev-page" class="reader-button">上一页</button><span id="page-indicator">1 / 1</span><button id="next-page" class="reader-button">下一页</button><button id="scroll-mode" class="reader-button secondary">连续滚动</button></div></header>
+    <section id="reader-stage" class="reader-stage"><div id="reader-loading">正在加载页面…</div><img id="reader-image" alt="漫画页面" hidden></section>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

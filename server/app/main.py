@@ -1,4 +1,6 @@
 import zipfile
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -64,3 +66,8 @@ def comic_detail(comic_id: str):
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise HTTPException(status_code=422, detail="漫画文件无法解析") from exc
 
+
+# Serve the bundled web client from the same origin as the API.
+WEB_ROOT = Path(__file__).resolve().parent.parent / "web"
+if WEB_ROOT.is_dir():
+    app.mount("/", StaticFiles(directory=WEB_ROOT, html=True), name="web")

@@ -18,6 +18,9 @@ def test_library_and_page_endpoint(tmp_path, monkeypatch):
     with zipfile.ZipFile(tmp_path / "demo.cbz", "w") as archive:
         archive.writestr("1.png", image.getvalue())
     monkeypatch.setattr(main.settings, "library_root", tmp_path)
+    # The UUID index must use a writable test-local database, not the server default /data path.
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
     client = TestClient(app)
     response = client.get("/api/library")
     assert response.status_code == 200

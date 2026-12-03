@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QToolButton, QComboBox, QInputDialog, QListWidgetItem,
     QDialog, QLineEdit, QDialogButtonBox, QGridLayout, QStackedWidget, QDateEdit,
     QFrame, QMenu, QScrollBar, QKeySequenceEdit, QSpinBox, QFormLayout, QProgressDialog,
-    QStyle, QStyleOptionButton,
+    QStyle, QStyleOptionButton, QProgressBar,
 )
 
 class ReaderShelfCard(QWidget):
@@ -209,6 +209,56 @@ def series_path_key(value: str | Path) -> str:
 class PackSignals(QObject):
     progress = Signal(int, int, str)
     finished = Signal(str, str)
+
+
+class DropBatchPrepareSignals(QObject):
+    prepared = Signal(object, object)
+
+
+class DropBatchPrepareWorker(QRunnable):
+    """Validate dropped sources off the GUI thread before starting the batch."""
+    def __init__(self, sources):
+        super().__init__()
+        self.sources = list(sources)
+        self.signals = DropBatchPrepareSignals()
+
+    @Slot()
+    def run(self):
+        valid, rejected = [], []
+        ignored = {"thumbs.db", "desktop.ini", ".ds_store"}
+        seen = set()
+        for source in self.sources:
+            source = Path(source)
+            try:
+                key = str(source.resolve()).casefold()
+            except Exception:
+                key = str(source).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                if source.is_dir():
+                    nested = next((p for p in source.rglob("*")
+                                   if p.is_dir() and not any(
+                                       part.startswith(".") for part in p.relative_to(source).parts
+                                   )), None)
+                    images = [p for p in source.iterdir()
+                              if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+                              and p.name.lower() not in ignored and not p.name.startswith(".")]
+                    if nested:
+                        rejected.append(f"{source.name}：包含子文件夹")
+                    elif not images:
+                        rejected.append(f"{source.name}：没有可打包的图片")
+                    else:
+                        valid.append(source)
+                elif source.is_file() and source.suffix.lower() == ".cbz":
+                    if source.with_suffix(".cbx").exists():
+                        rejected.append(f"{source.name}：同名 CBX 已存在")
+                    else:
+                        valid.append(source)
+            except Exception as exc:
+                rejected.append(f"{source.name}：检查失败（{exc}）")
+        self.signals.prepared.emit(valid, rejected)
 
 
 class ImageFolderPackWorker(QRunnable):
@@ -1443,6 +1493,25 @@ class ComicReader(QMainWindow):
         self.work_status.setStyleSheet("border:0; padding-left:8px;")
         self.work_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.statusBar().addPermanentWidget(self.work_status)
+        self.drop_batch_progress_widget = QWidget(self)
+        batch_layout = QHBoxLayout(self.drop_batch_progress_widget)
+        batch_layout.setContentsMargins(8, 0, 8, 0)
+        batch_layout.setSpacing(7)
+        self.drop_batch_progress_label = QLabel("后台任务")
+        self.drop_batch_progress_label.setMinimumWidth(170)
+        self.drop_batch_progress_label.setMaximumWidth(310)
+        self.drop_batch_progress_label.setStyleSheet("border:0; color:#cbd5e1;")
+        self.drop_batch_progress = QProgressBar()
+        self.drop_batch_progress.setFixedSize(112, 12)
+        self.drop_batch_progress.setTextVisible(False)
+        self.drop_batch_progress.setStyleSheet(
+            "QProgressBar { background:#343b46; border:0; border-radius:5px; }"
+            "QProgressBar::chunk { background:#58a6ff; border-radius:5px; }"
+        )
+        batch_layout.addWidget(self.drop_batch_progress_label)
+        batch_layout.addWidget(self.drop_batch_progress)
+        self.statusBar().addPermanentWidget(self.drop_batch_progress_widget)
+        self.drop_batch_progress_widget.setVisible(False)
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().setStyleSheet("QStatusBar::item { border: 0px; } QStatusBar { border: 0px; }")
         self.check_update_button = QPushButton("检查更新")
@@ -3536,64 +3605,64 @@ class ComicReader(QMainWindow):
         event.acceptProposedAction()
         self._start_drop_batch(supported)
 
+    def _show_drop_batch_progress(self, visible=True):
+        if hasattr(self, "drop_batch_progress_widget"):
+            self.drop_batch_progress_widget.setVisible(visible)
+
+    def _set_drop_batch_progress(self, value=None, maximum=None, text=None, busy=False):
+        if not hasattr(self, "drop_batch_progress"):
+            return
+        if busy:
+            self.drop_batch_progress.setRange(0, 0)
+        elif maximum is not None:
+            self.drop_batch_progress.setRange(0, max(1, int(maximum)))
+            self.drop_batch_progress.setValue(max(0, min(int(value or 0), int(maximum))))
+        if text is not None:
+            self.drop_batch_progress_label.setText(text)
+
     def _start_drop_batch(self, sources):
-        """Queue multiple dropped CBZ files and flat image folders sequentially."""
-        unique, seen = [], set()
-        for source in sources:
-            try:
-                key = str(source.resolve()).casefold()
-            except Exception:
-                key = str(source).casefold()
-            if key not in seen:
-                seen.add(key)
-                unique.append(source)
-
-        if getattr(self, "_drop_batch_running", False):
-            QMessageBox.information(self, "拖放打包", "当前批量任务尚未完成，请稍后再拖入。")
+        """Prepare and run dropped CBZ/image-folder tasks without blocking the GUI."""
+        if getattr(self, "_drop_batch_running", False) or getattr(self, "_drop_batch_preparing", False):
+            self.status.setText("批量任务正在运行，请等待当前任务完成")
             return
+        self._drop_batch_preparing = True
+        self._show_drop_batch_progress(True)
+        self._set_drop_batch_progress(text="正在后台检查拖入项目…", busy=True)
+        worker = DropBatchPrepareWorker(sources)
+        worker.signals.prepared.connect(self._drop_batch_prepared)
+        self._drop_batch_prepare_worker = worker
+        self._pool.start(worker)
 
-        valid, rejected = [], []
-        for source in unique:
-            if source.is_dir():
-                nested = [p for p in source.rglob("*") if p.is_dir()
-                          and not any(part.startswith(".") for part in p.relative_to(source).parts)]
-                images = [p for p in source.iterdir()
-                          if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
-                          and p.name.lower() not in {"thumbs.db", "desktop.ini", ".ds_store"}
-                          and not p.name.startswith(".")]
-                if nested:
-                    rejected.append(f"{source.name}：包含子文件夹")
-                elif not images:
-                    rejected.append(f"{source.name}：没有可打包的图片")
-                else:
-                    valid.append(source)
-            elif source.is_file() and source.suffix.lower() == ".cbz":
-                if source.with_suffix(".cbx").exists():
-                    rejected.append(f"{source.name}：同名 CBX 已存在")
-                else:
-                    valid.append(source)
-
+    @Slot(object, object)
+    def _drop_batch_prepared(self, valid, rejected):
+        self._drop_batch_preparing = False
+        self._drop_batch_prepare_worker = None
         if rejected:
-            QMessageBox.warning(self, "部分项目无法处理", "以下项目将跳过：\n" + "\n".join(rejected))
+            self.status.setText("部分拖入项目已跳过：" + "；".join(rejected[:3]))
         if not valid:
+            self._show_drop_batch_progress(False)
+            if rejected:
+                QMessageBox.warning(self, "没有可处理的项目", "以下项目已跳过：\n" + "\n".join(rejected[:20]))
             return
-
         cbz_count = sum(1 for path in valid if path.is_file())
         if cbz_count:
             answer = QMessageBox.question(
                 self, "批量转换为 CBX",
-                f"即将处理 {len(valid)} 个项目，其中 {cbz_count} 个 CBZ 将在转换成功后由 CBX 替换。"
+                f"即将后台处理 {len(valid)} 个项目，其中 {cbz_count} 个 CBZ 将在转换成功后由 CBX 替换。"
                 "\n图片文件夹将在原目录旁生成同名 CBX。是否继续？",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
+                self._show_drop_batch_progress(False)
                 return
-
         self._drop_batch_queue = list(valid)
-        self._drop_batch_errors = []
+        self._drop_batch_total = len(valid)
+        self._drop_batch_errors = list(rejected)
         self._drop_batch_completed = 0
         self._drop_batch_running = True
+        self._set_drop_batch_progress(0, self._drop_batch_total,
+                                      f"准备处理 {self._drop_batch_total} 项…")
         self._process_next_drop_batch_item()
 
     def _process_next_drop_batch_item(self):
@@ -3602,15 +3671,23 @@ class ComicReader(QMainWindow):
             self._drop_batch_running = False
             errors = getattr(self, "_drop_batch_errors", [])
             completed = getattr(self, "_drop_batch_completed", 0)
+            total = getattr(self, "_drop_batch_total", completed)
+            self._set_drop_batch_progress(total, max(1, total),
+                                          f"批量处理完成：成功 {completed}/{total} 项")
             self._refresh_recent()
-            message = f"批量处理完成：成功 {completed} 项，失败 {len(errors)} 项。"
             if errors:
-                message += "\n\n" + "\n".join(errors[:20])
-            QMessageBox.information(self, "拖放处理完成", message)
+                self.status.setText(f"批量完成：成功 {completed} 项，跳过/失败 {len(errors)} 项")
+                QMessageBox.information(
+                    self, "拖放处理完成",
+                    f"成功 {completed} 项，跳过/失败 {len(errors)} 项。\n\n" + "\n".join(errors[:20])
+                )
+            QTimer.singleShot(2600, lambda: self._show_drop_batch_progress(False))
             return
-
         source = queue.pop(0)
         self._drop_batch_current_source = source
+        current = self._drop_batch_completed + 1
+        self._set_drop_batch_progress(self._drop_batch_completed, self._drop_batch_total,
+                                      f"后台处理 {current}/{self._drop_batch_total}：{source.name}")
         if source.is_dir():
             output = source.parent / f"{source.name}.cbx"
             if output.exists():
@@ -3622,11 +3699,19 @@ class ComicReader(QMainWindow):
                 "custom_name": source.name, "number": "",
                 "date": datetime.date.today().isoformat(),
             })
+            worker.signals.progress.connect(self._drop_batch_page_progress)
         else:
             worker = CBXConvertWorker(str(source))
         worker.signals.finished.connect(self._drop_batch_item_finished)
         self._drop_batch_worker = worker
         self._pool.start(worker)
+
+    @Slot(int, int, str)
+    def _drop_batch_page_progress(self, current, total, name):
+        task = self._drop_batch_completed + 1
+        all_tasks = getattr(self, "_drop_batch_total", 1)
+        self._set_drop_batch_progress(self._drop_batch_completed, all_tasks,
+                                      f"后台打包 {task}/{all_tasks} · 图片 {current}/{total}：{name}")
 
     @Slot(str, str)
     def _drop_batch_item_finished(self, output: str, error: str):
@@ -3636,6 +3721,8 @@ class ComicReader(QMainWindow):
             self._drop_batch_errors.append(f"{source.name if source else '项目'}：{error}")
         else:
             self._drop_batch_completed += 1
+        self._set_drop_batch_progress(self._drop_batch_completed, self._drop_batch_total,
+                                      f"已完成 {self._drop_batch_completed}/{self._drop_batch_total} 项")
         QTimer.singleShot(0, self._process_next_drop_batch_item)
 
     def pack_image_folder_as_comic(self):

@@ -150,6 +150,14 @@ def convert_cbz_to_cbx(source: str | os.PathLike, replace_source: bool = True,
             backup.unlink()
         else:
             os.replace(temp, target)
+        if os.name == "nt":
+            try:
+                import ctypes
+                attrs = ctypes.windll.kernel32.GetFileAttributesW(str(target))
+                if attrs != -1:
+                    ctypes.windll.kernel32.SetFileAttributesW(str(target), attrs & ~0x2)
+            except Exception:
+                pass
         return target
     finally:
         temp.unlink(missing_ok=True)

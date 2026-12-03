@@ -229,10 +229,16 @@ class ImageFolderPackWorker(QRunnable):
     def run(self):
         try:
             ignored = {"thumbs.db", "desktop.ini", ".ds_store"}
-            files = [p for p in self.folder.rglob("*")
+            nested_dirs = [p for p in self.folder.rglob("*") if p.is_dir()
+                           and not any(part.startswith(".") for part in p.relative_to(self.folder).parts)]
+            if nested_dirs:
+                raise RuntimeError(
+                    "该图片文件夹包含子文件夹。为避免页面顺序混乱，本次不打包：\n"
+                    + "\n".join(str(p.relative_to(self.folder)) for p in nested_dirs[:8])
+                )
+            files = [p for p in self.folder.iterdir()
                      if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
-                     and p.name.lower() not in ignored
-                     and not any(part.startswith(".") for part in p.relative_to(self.folder).parts)]
+                     and p.name.lower() not in ignored and not p.name.startswith(".")]
             files.sort(key=lambda p: natural_key(p.relative_to(self.folder).as_posix()))
             if not files:
                 raise RuntimeError("所选文件夹及其子文件夹中没有可打包的图片。")
@@ -266,6 +272,15 @@ class ImageFolderPackWorker(QRunnable):
                     finally:
                         converted.unlink(missing_ok=True)
                 os.replace(temp_output, self.output)
+                # Clear a possible Windows hidden attribute inherited during archive replacement.
+                if os.name == "nt":
+                    try:
+                        import ctypes
+                        attrs = ctypes.windll.kernel32.GetFileAttributesW(str(self.output))
+                        if attrs != -1:
+                            ctypes.windll.kernel32.SetFileAttributesW(str(self.output), attrs & ~0x2)
+                    except Exception:
+                        pass
             finally:
                 for temporary in (temp_output, temp_cbz):
                     if temporary is not None:
@@ -1678,7 +1693,7 @@ class ComicReader(QMainWindow):
     def _initialize_library(self):
         answer = QMessageBox.question(
             self, "初始化 ComicBox",
-            "确定清空所有已登记的系列、最近记录和阅读进度吗？\\n\\n不会删除磁盘上的 CBZ、图片或原始文件。",
+            "确定清空所有已登记的系列、最近记录和阅读进度吗？\n\n不会删除磁盘上的 CBZ、图片或原始文件。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -2605,19 +2620,39 @@ class ComicReader(QMainWindow):
 
     @staticmethod
     def _comic_volume_sort_key(path: str):
-        """Sort comic files by volume/chapter number; use natural filename order as fallback."""
+        """Sort volumes by CBX metadata number first, then filename volume/chapter."""
         name = Path(path).stem
+        metadata_number = ""
+        if Path(path).suffix.lower() == ".cbx":
+            try:
+                manifest, _ = read_cbx(path)
+                metadata_number = str(manifest.get("number") or "").strip()
+            except Exception:
+                pass
+
+        def numeric_value(value):
+            match = re.search(r"\d+(?:\.\d+)?", str(value or "").strip())
+            if not match:
+                return None
+            try:
+                return float(match.group(0))
+            except ValueError:
+                return None
+
+        number = numeric_value(metadata_number)
+        if number is not None:
+            return (0, number, natural_key(name))
         patterns = (
-            r"(?i)(?:volume|vol\.?|第)\s*(\d+(?:\.\d+)?)\s*(?:卷)?",
-            r"(?i)(?:chapter|chap\.?|ch\.?|第)\s*(\d+(?:\.\d+)?)\s*(?:话|話|章)?",
-            r"(?i)(\d+(?:\.\d+)?)\s*(?:卷|话|話|章)",
+            r"(?i)\b(?:volume|vol\.?|v)\s*[-_#]?\s*(\d+(?:\.\d+)?)",
+            r"(?i)\b(?:chapter|chap\.?|ch\.?)\s*[-_#]?\s*(\d+(?:\.\d+)?)",
+            r"第\s*(\d+(?:\.\d+)?)\s*(?:卷|话|話|章)?",
+            r"(\d+(?:\.\d+)?)\s*(?:卷|话|話|章)",
         )
         for pattern in patterns:
             match = re.search(pattern, name)
             if match:
                 try:
-                    number = float(match.group(1))
-                    return (0, number, natural_key(name))
+                    return (0, float(match.group(1)), natural_key(name))
                 except ValueError:
                     pass
         return (1, 0.0, natural_key(name))
@@ -2767,7 +2802,7 @@ class ComicReader(QMainWindow):
     def _make_reader_shelf_item(self, path: str, label: str, cover: QPixmap):
         item = QListWidgetItem()
         item.setData(Qt.ItemDataRole.UserRole, path)
-        item.setToolTip(f"{label}\\n{path}")
+        item.setToolTip(f"{label}\n{path}")
         item.setSizeHint(QSize(170, 214))
         card = ReaderShelfCard(cover, label)
         self.reader_volume_list.addItem(item)
@@ -3485,27 +3520,123 @@ class ComicReader(QMainWindow):
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
-            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-            if any(Path(value).is_dir() or (Path(value).is_file() and Path(value).suffix.lower() == ".cbz") for value in paths):
+            paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+            if any(path.is_dir() or (path.is_file() and path.suffix.lower() == ".cbz") for path in paths):
                 event.acceptProposedAction()
                 return
         event.ignore()
 
     def dropEvent(self, event):
         paths = [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
-        supported = [path for path in paths if path.is_dir() or (path.is_file() and path.suffix.lower() == ".cbz")]
+        supported = [path for path in paths
+                     if path.is_dir() or (path.is_file() and path.suffix.lower() == ".cbz")]
         if not supported:
             event.ignore()
             return
         event.acceptProposedAction()
-        if len(supported) > 1:
-            QMessageBox.information(self, "拖放打包", "一次请拖入一个图片文件夹或 CBZ 文件。")
+        self._start_drop_batch(supported)
+
+    def _start_drop_batch(self, sources):
+        """Queue multiple dropped CBZ files and flat image folders sequentially."""
+        unique, seen = [], set()
+        for source in sources:
+            try:
+                key = str(source.resolve()).casefold()
+            except Exception:
+                key = str(source).casefold()
+            if key not in seen:
+                seen.add(key)
+                unique.append(source)
+
+        if getattr(self, "_drop_batch_running", False):
+            QMessageBox.information(self, "拖放打包", "当前批量任务尚未完成，请稍后再拖入。")
             return
-        source = supported[0]
+
+        valid, rejected = [], []
+        for source in unique:
+            if source.is_dir():
+                nested = [p for p in source.rglob("*") if p.is_dir()
+                          and not any(part.startswith(".") for part in p.relative_to(source).parts)]
+                images = [p for p in source.iterdir()
+                          if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+                          and p.name.lower() not in {"thumbs.db", "desktop.ini", ".ds_store"}
+                          and not p.name.startswith(".")]
+                if nested:
+                    rejected.append(f"{source.name}：包含子文件夹")
+                elif not images:
+                    rejected.append(f"{source.name}：没有可打包的图片")
+                else:
+                    valid.append(source)
+            elif source.is_file() and source.suffix.lower() == ".cbz":
+                if source.with_suffix(".cbx").exists():
+                    rejected.append(f"{source.name}：同名 CBX 已存在")
+                else:
+                    valid.append(source)
+
+        if rejected:
+            QMessageBox.warning(self, "部分项目无法处理", "以下项目将跳过：\n" + "\n".join(rejected))
+        if not valid:
+            return
+
+        cbz_count = sum(1 for path in valid if path.is_file())
+        if cbz_count:
+            answer = QMessageBox.question(
+                self, "批量转换为 CBX",
+                f"即将处理 {len(valid)} 个项目，其中 {cbz_count} 个 CBZ 将在转换成功后由 CBX 替换。"
+                "\n图片文件夹将在原目录旁生成同名 CBX。是否继续？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        self._drop_batch_queue = list(valid)
+        self._drop_batch_errors = []
+        self._drop_batch_completed = 0
+        self._drop_batch_running = True
+        self._process_next_drop_batch_item()
+
+    def _process_next_drop_batch_item(self):
+        queue = getattr(self, "_drop_batch_queue", [])
+        if not queue:
+            self._drop_batch_running = False
+            errors = getattr(self, "_drop_batch_errors", [])
+            completed = getattr(self, "_drop_batch_completed", 0)
+            self._refresh_recent()
+            message = f"批量处理完成：成功 {completed} 项，失败 {len(errors)} 项。"
+            if errors:
+                message += "\n\n" + "\n".join(errors[:20])
+            QMessageBox.information(self, "拖放处理完成", message)
+            return
+
+        source = queue.pop(0)
+        self._drop_batch_current_source = source
         if source.is_dir():
-            self._pack_image_folder_path(source)
+            output = source.parent / f"{source.name}.cbx"
+            if output.exists():
+                self._drop_batch_errors.append(f"{source.name}：目标文件已存在")
+                QTimer.singleShot(0, self._process_next_drop_batch_item)
+                return
+            worker = ImageFolderPackWorker(str(source), str(output), "CBX", metadata={
+                "title": source.parent.name, "series": source.parent.name,
+                "custom_name": source.name, "number": "",
+                "date": datetime.date.today().isoformat(),
+            })
         else:
-            self._convert_cbz_path(str(source))
+            worker = CBXConvertWorker(str(source))
+        worker.signals.finished.connect(self._drop_batch_item_finished)
+        self._drop_batch_worker = worker
+        self._pool.start(worker)
+
+    @Slot(str, str)
+    def _drop_batch_item_finished(self, output: str, error: str):
+        source = getattr(self, "_drop_batch_current_source", None)
+        self._drop_batch_worker = None
+        if error:
+            self._drop_batch_errors.append(f"{source.name if source else '项目'}：{error}")
+        else:
+            self._drop_batch_completed += 1
+        QTimer.singleShot(0, self._process_next_drop_batch_item)
 
     def pack_image_folder_as_comic(self):
         formats = ["CBX（ComicBox 原生格式，推荐）", "CBZ（通用漫画压缩格式）"]

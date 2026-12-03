@@ -22,6 +22,9 @@ def test_library_and_page_endpoint(tmp_path, monkeypatch):
     response = client.get("/api/library")
     assert response.status_code == 200
     assert response.json()["count"] == 1
+    item = response.json()["items"][0]
+    assert item["id"] == "demo.cbz"
+    assert item["comic_id"]
     page = client.get("/api/comics/demo.cbz/pages/1")
     assert page.status_code == 200
     assert page.headers["content-type"] == "image/png"

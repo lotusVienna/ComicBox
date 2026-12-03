@@ -5,7 +5,7 @@ from fastapi.responses import Response
 from .config import settings
 from .library import get_page, inspect_archive, list_library
 
-app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
+app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.2",
               description="Read-only ComicBox library API")
 app.add_middleware(
     CORSMiddleware,
@@ -24,7 +24,7 @@ def library(q: str | None = Query(default=None, max_length=200)):
     root = settings.library_root.resolve()
     if not root.is_dir():
         raise HTTPException(status_code=503, detail="漫画目录不可用")
-    items = list_library(root, settings.max_archive_entries)
+    items = list_library(root, settings.max_archive_entries, settings.database_path)
     if q:
         term = q.casefold()
         items = [item for item in items if term in item["title"].casefold()
@@ -58,7 +58,7 @@ def comic_detail(comic_id: str):
     if not candidate.is_file():
         raise HTTPException(status_code=404, detail="漫画不存在")
     try:
-        item = inspect_archive(candidate, settings.max_archive_entries)
+        item = inspect_archive(candidate, settings.max_archive_entries, settings.database_path)
         item["id"] = candidate.relative_to(root).as_posix()
         return item
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:

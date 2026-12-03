@@ -4,6 +4,7 @@ import re
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
+from .identity import resolve_comic_uuid
 
 ARCHIVE_EXTENSIONS = {".cbz", ".cbx"}
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
@@ -51,7 +52,7 @@ def _cbx_info(archive: zipfile.ZipFile, names: set[str]) -> tuple[dict, list[dic
         raise ValueError("CBX page count mismatch")
     return manifest, safe_pages
 
-def inspect_archive(path: Path, max_entries: int = 20000) -> dict[str, Any]:
+def inspect_archive(path: Path, max_entries: int = 20000, database_path: Path | None = None) -> dict[str, Any]:
     with zipfile.ZipFile(path, "r") as archive:
         infos = archive.infolist()
         if len(infos) > max_entries:
@@ -61,22 +62,30 @@ def inspect_archive(path: Path, max_entries: int = 20000) -> dict[str, Any]:
             manifest, pages = _cbx_info(archive, names)
             title = (manifest.get("custom_name") or manifest.get("title")
                      or manifest.get("display_name") or path.stem)
-            return {"id": path.as_posix(), "filename": path.name, "format": "CBX",
+            item = {"id": path.as_posix(), "filename": path.name, "format": "CBX",
                     "title": str(title), "page_count": len(pages),
                     "metadata": manifest}
+            if database_path is not None:
+                item["comic_id"] = resolve_comic_uuid(
+                    path, database_path, manifest.get("comic_id")
+                )
+            return item
         image_names = [n for n in names if not n.endswith("/")
                        and PurePosixPath(n).suffix.lower() in IMAGE_EXTENSIONS
                        and PurePosixPath(n).name.lower() not in IGNORED
                        and not n.startswith("__MACOSX/") and _safe_member(n)]
         image_names.sort(key=natural_key)
-        return {"id": path.as_posix(), "filename": path.name, "format": "CBZ",
+        item = {"id": path.as_posix(), "filename": path.name, "format": "CBZ",
                 "title": path.stem, "page_count": len(image_names), "metadata": {}}
+        if database_path is not None:
+            item["comic_id"] = resolve_comic_uuid(path, database_path)
+        return item
 
-def list_library(root: Path, max_entries: int = 20000) -> list[dict]:
+def list_library(root: Path, max_entries: int = 20000, database_path: Path | None = None) -> list[dict]:
     items = []
     for path in _archives(root):
         try:
-            item = inspect_archive(path, max_entries)
+            item = inspect_archive(path, max_entries, database_path)
             item["id"] = path.relative_to(root).as_posix()
             items.append(item)
         except (OSError, ValueError, zipfile.BadZipFile, KeyError, json.JSONDecodeError):

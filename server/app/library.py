@@ -84,7 +84,12 @@ def inspect_archive(path: Path, max_entries: int = 20000, database_path: Path | 
         return item
 
 def classify_comic(item: dict, relative_path: str) -> dict:
-    """Classify without changing source archives: metadata > NAS folders > filename."""
+    """Classify metadata first while preserving the PC client's Mode-A folder tree.
+
+    Mode A navigates one directory level at a time: archives in the current
+    folder are volumes; child folders are separate series cards and are never
+    mixed into the volume sort order.
+    """
     parts = PurePosixPath(relative_path).parts
     meta = item.get("metadata") or {}
     metadata_category = str(meta.get("series") or meta.get("title") or "").strip()
@@ -94,12 +99,10 @@ def classify_comic(item: dict, relative_path: str) -> dict:
     known = ("fate", "无职转生", "王者荣耀", "ai generated")
     matched = next((name for name in known if name.casefold() in haystack), "")
     category = metadata_category or folder_category or matched or "未分类"
-    if not metadata_category and folder_category:
-        category = folder_category
-    if not category and matched:
-        category = matched
     item["category"] = category
     item["folder"] = "/".join(parts[:-1])
+    item["parent_folder"] = "/".join(parts[:-1])
+    item["folder_parts"] = list(parts[:-1])
     item["category_source"] = "metadata" if metadata_category else ("folder" if folder_category else ("filename" if matched else "other"))
     try:
         item["modified_at"] = Path(item["_absolute_path"]).stat().st_mtime

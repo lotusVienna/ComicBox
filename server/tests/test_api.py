@@ -22,8 +22,14 @@ def test_library_and_page_endpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
     monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
     client = TestClient(app)
+    import time
     response = client.get("/api/library")
     assert response.status_code == 200
+    for _ in range(50):
+        if response.json().get("count") == 1:
+            break
+        time.sleep(0.05)
+        response = client.get("/api/library")
     assert response.json()["count"] == 1
     item = response.json()["items"][0]
     assert item["id"] == "demo.cbz"
@@ -38,7 +44,7 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.2" defer></script>' in response.text
+    assert '<script src="/app.js?v=alpha1.3" defer></script>' in response.text
     assert 'id="category-nav"' in response.text
     assert '开始阅读' in (client.get('/app.js').text)
 
@@ -48,6 +54,9 @@ def test_web_assets():
     response = client.get("/app.js")
     assert response.status_code == 200
     assert "loadLibrary" in response.text
+    assert "CACHE_KEY" in response.text
+    assert "全部漫画库" in response.text
+    assert "后台检查 NAS" in response.text
     assert "reader-page" in response.text
     assert "checkHealth" in response.text
 
@@ -63,5 +72,12 @@ def test_reading_progress_roundtrip(tmp_path, monkeypatch):
     saved = client.put("/api/comics/demo.cbz/progress", json={"page": 3})
     assert saved.status_code == 200
     assert saved.json()["page"] == 3
-    item = client.get("/api/library").json()["items"][0]
+    import time
+    payload = client.get("/api/library").json()
+    for _ in range(50):
+        if payload.get("items"):
+            break
+        time.sleep(0.05)
+        payload = client.get("/api/library").json()
+    item = payload["items"][0]
     assert item["last_page"] == 3

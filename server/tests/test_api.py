@@ -44,7 +44,7 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.3" defer></script>' in response.text
+    assert '<script src="/app.js?v=alpha1.4" defer></script>' in response.text
     assert 'id="category-nav"' in response.text
     assert '开始阅读' in (client.get('/app.js').text)
 
@@ -59,6 +59,10 @@ def test_web_assets():
     assert "后台检查 NAS" in response.text
     assert "reader-page" in response.text
     assert "checkHealth" in response.text
+    assert "function folderTree()" in response.text
+    assert "function folderCover(folder)" in response.text
+    assert "function scrollReader(direction)" in response.text
+    assert "switchComic(1)" in response.text
 
 
 def test_reading_progress_roundtrip(tmp_path, monkeypatch):

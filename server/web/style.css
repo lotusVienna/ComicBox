@@ -27,3 +27,19 @@
 .shelf-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:2px 2px 10px;border-bottom:1px solid var(--line)}.breadcrumbs{font-size:15px;font-weight:700;color:#e8e9ef}.cache-status{font-size:11px;color:var(--muted);margin-top:4px}.folder-card{min-width:0;padding:13px;border:1px solid var(--line);border-radius:12px;background:linear-gradient(145deg,#20232c,#171a20);cursor:pointer;transition:.18s}.folder-card:hover{border-color:var(--accent);transform:translateY(-2px);background:#222431}.folder-icon{height:clamp(90px,13vw,150px);display:grid;place-items:center;font-size:clamp(42px,6vw,66px);border-radius:8px;background:linear-gradient(135deg,#302b49,#20232d);margin-bottom:10px}.folder-card .comic-title{font-weight:700;font-size:14px}.folder-card .comic-sub{margin-top:4px}.library-sidebar{max-height:calc(100vh - 100px);overflow:auto}.category-nav button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.comic-grid{grid-template-columns:repeat(auto-fill,minmax(155px,1fr))}.cover-image{background:#20232d}#cache-status{min-height:17px}
 @media(min-width:1200px){.library-layout{grid-template-columns:220px minmax(0,1fr);gap:30px}.comic-grid{grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:22px 18px}.folder-icon{height:160px}}
 @media(max-width:850px){.library-layout{grid-template-columns:1fr}.library-sidebar{display:block;position:static;max-height:none;padding:10px}.library-sidebar h2{margin-bottom:7px}.category-nav{flex-direction:row;overflow-x:auto;padding-bottom:3px}.category-nav button{width:auto;flex:0 0 auto;max-width:180px}.sidebar-note{display:none}.folder-icon{height:110px}}
+
+/* Alpha 1.4: real folder tree, folder-cover shelves and scroll-first reader controls */
+.category-nav{display:flex;flex-direction:column;gap:2px;overflow:visible}
+.tree-row{display:flex;align-items:center;gap:2px;padding-left:calc(var(--depth,0)*13px);min-width:0}
+.tree-toggle{flex:0 0 22px;width:22px;height:30px;padding:0!important;text-align:center!important;color:#9da4b2!important;background:transparent!important;border-radius:5px!important;font-size:13px!important}
+.tree-toggle:disabled{opacity:0;cursor:default}
+.tree-name{flex:1;min-width:0;width:auto!important;padding:7px 8px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:7px!important;text-align:left!important}
+.tree-row.selected .tree-name{background:#332d55;color:#fff}
+.tree-name:hover{background:#252936;color:#fff}
+.folder-cover{height:clamp(110px,13vw,165px);display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:8px;background:linear-gradient(135deg,#302b49,#20232d);margin-bottom:10px;color:#c5baff;font-size:42px}
+.folder-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.folder-card{padding:10px}
+.reader-stage{scroll-margin-top:64px}
+.reader-page img{user-select:none;-webkit-user-drag:none}
+@media(max-width:850px){.library-sidebar{display:block;position:static;max-height:240px;overflow:auto}.category-nav{flex-direction:column;overflow:visible}.tree-row{padding-left:calc(var(--depth,0)*12px)}.tree-name{max-width:none}.sidebar-note{display:none}}
+@media(max-width:650px){.folder-cover{height:125px}.reader-stage{padding-top:0}.reader-page img{width:100%;max-width:100%}}

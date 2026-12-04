@@ -46,3 +46,18 @@ def test_web_assets():
     response = client.get("/app.js")
     assert response.status_code == 200
     assert "loadLibrary" in response.text
+
+
+def test_reading_progress_roundtrip(tmp_path, monkeypatch):
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(image, "PNG")
+    with zipfile.ZipFile(tmp_path / "demo.cbz", "w") as archive:
+        archive.writestr("1.png", image.getvalue())
+    monkeypatch.setattr(main.settings, "library_root", tmp_path)
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
+    client = TestClient(app)
+    saved = client.put("/api/comics/demo.cbz/progress", json={"page": 3})
+    assert saved.status_code == 200
+    assert saved.json()["page"] == 3
+    item = client.get("/api/library").json()["items"][0]
+    assert item["last_page"] == 3

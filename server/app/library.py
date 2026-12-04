@@ -2,6 +2,8 @@ from __future__ import annotations
 import json
 import re
 import zipfile
+import time
+import sqlite3
 from pathlib import Path, PurePosixPath
 from typing import Any
 from .identity import resolve_comic_uuid
@@ -81,12 +83,58 @@ def inspect_archive(path: Path, max_entries: int = 20000, database_path: Path | 
             item["comic_id"] = resolve_comic_uuid(path, database_path)
         return item
 
+def classify_comic(item: dict, relative_path: str) -> dict:
+    """Classify without changing source archives: metadata > NAS folders > filename."""
+    parts = PurePosixPath(relative_path).parts
+    meta = item.get("metadata") or {}
+    metadata_category = str(meta.get("series") or meta.get("title") or "").strip()
+    folder_category = parts[0] if len(parts) > 1 else ""
+    filename = Path(relative_path).stem
+    haystack = f"{metadata_category} {folder_category} {filename}".casefold()
+    known = ("fate", "无职转生", "王者荣耀", "ai generated")
+    matched = next((name for name in known if name.casefold() in haystack), "")
+    category = metadata_category or folder_category or matched or "未分类"
+    if not metadata_category and folder_category:
+        category = folder_category
+    if not category and matched:
+        category = matched
+    item["category"] = category
+    item["folder"] = "/".join(parts[:-1])
+    item["category_source"] = "metadata" if metadata_category else ("folder" if folder_category else ("filename" if matched else "other"))
+    try:
+        item["modified_at"] = Path(item["_absolute_path"]).stat().st_mtime
+    except (KeyError, OSError):
+        item["modified_at"] = 0
+    return item
+
+
+def _reading_state(database_path: Path | None, path: Path) -> int:
+    if database_path is None:
+        return {"page": 0, "updated_at": 0}
+    try:
+        with sqlite3.connect(str(database_path), timeout=5) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS reading_progress (
+                path TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
+                updated_at REAL NOT NULL)""")
+            row = db.execute("SELECT page,updated_at FROM reading_progress WHERE path=?", (str(path.resolve()),)).fetchone()
+            return {"page": int(row[0]), "updated_at": float(row[1])} if row else {"page": 0, "updated_at": 0}
+    except sqlite3.Error:
+        return {"page": 0, "updated_at": 0}
+
+
 def list_library(root: Path, max_entries: int = 20000, database_path: Path | None = None) -> list[dict]:
     items = []
     for path in _archives(root):
         try:
             item = inspect_archive(path, max_entries, database_path)
-            item["id"] = path.relative_to(root).as_posix()
+            relative = path.relative_to(root).as_posix()
+            item["id"] = relative
+            item["_absolute_path"] = str(path)
+            classify_comic(item, relative)
+            progress = _reading_state(database_path, path)
+            item["last_page"] = progress["page"]
+            item["progress_updated"] = progress["updated_at"]
+            item.pop("_absolute_path", None)
             items.append(item)
         except (OSError, ValueError, zipfile.BadZipFile, KeyError, json.JSONDecodeError):
             # One damaged archive must not prevent the rest of the library loading.

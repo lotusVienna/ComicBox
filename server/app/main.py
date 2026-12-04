@@ -1,4 +1,7 @@
 import zipfile
+import sqlite3
+import time
+from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, HTTPException, Query
@@ -32,6 +35,32 @@ def library(q: str | None = Query(default=None, max_length=200)):
         items = [item for item in items if term in item["title"].casefold()
                  or term in item["filename"].casefold()]
     return {"count": len(items), "items": items}
+
+class ProgressUpdate(BaseModel):
+    page: int = Field(ge=1, le=100000)
+
+
+@app.put("/api/comics/{comic_id:path}/progress")
+def save_progress(comic_id: str, payload: ProgressUpdate):
+    root = settings.library_root.resolve()
+    candidate = (root / comic_id).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="漫画不存在")
+    if not candidate.is_file() or candidate.suffix.lower() not in {".cbz", ".cbx"}:
+        raise HTTPException(status_code=404, detail="漫画不存在")
+    db_path = settings.database_path
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(str(db_path), timeout=10) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS reading_progress (
+            path TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
+            updated_at REAL NOT NULL)""")
+        db.execute("""INSERT INTO reading_progress(path,page,updated_at) VALUES(?,?,?)
+            ON CONFLICT(path) DO UPDATE SET page=excluded.page,updated_at=excluded.updated_at""",
+            (str(candidate), payload.page, time.time()))
+    return {"ok": True, "page": payload.page}
+
 
 @app.get("/api/comics/{comic_id:path}/pages/{page_number}")
 def comic_page(comic_id: str, page_number: int):

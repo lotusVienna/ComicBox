@@ -59,3 +59,16 @@ def test_bad_archive_does_not_break_library_scan(tmp_path):
     make_cbz(good)
     items = list_library(tmp_path)
     assert [item["filename"] for item in items] == ["good.cbz"]
+
+
+def test_library_adds_folder_category_and_modified_time(tmp_path):
+    folder = tmp_path / "Fate" / "Series"
+    folder.mkdir(parents=True)
+    archive = folder / "chapter 2.cbz"
+    make_cbz(archive)
+    item = list_library(tmp_path)[0]
+    assert item["category"] == "Fate"
+    assert item["folder"] == "Fate/Series"
+    assert item["category_source"] == "folder"
+    assert item["modified_at"] > 0
+    assert item["last_page"] == 0

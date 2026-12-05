@@ -44,7 +44,10 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.6" defer></script>' in response.text
+    assert '<script src="/app.js?v=alpha1.10" defer></script>' in response.text
+    assert 'class="brand-mark"' in response.text
+    assert '/comicbox-logo.png?v=alpha1.10' in response.text
+    assert "按主程序 A 模式浏览" not in response.text
     assert 'id="category-nav"' in response.text
     assert '开始阅读' in (client.get('/app.js').text)
 
@@ -53,6 +56,9 @@ def test_web_assets():
     client = TestClient(app)
     response = client.get("/app.js")
     assert response.status_code == 200
+    logo = client.get("/comicbox-logo.png")
+    assert logo.status_code == 200
+    assert logo.headers["content-type"] == "image/png"
     assert "loadLibrary" in response.text
     assert "CACHE_KEY" in response.text
     assert "全部漫画库" in response.text

@@ -1,3 +1,4 @@
+import os
 import zipfile
 import sqlite3
 import time
@@ -6,10 +7,11 @@ import threading
 from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, FileResponse
 from .config import settings
+from .admin import router as admin_router, require_admin
 from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
 
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
@@ -258,6 +260,36 @@ def comic_detail(comic_id: str):
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise HTTPException(status_code=422, detail="漫画文件无法解析") from exc
 
+
+# Admin foundation: authenticated, read-only system overview.
+app.include_router(admin_router)
+
+@app.get("/api/admin/overview")
+def admin_overview(request: Request):
+    require_admin(request)
+    root = settings.library_root
+    try:
+        stat = root.stat()
+        library = {"configured_path": str(root), "available": root.is_dir(), "readable": os.access(root, os.R_OK), "writable": os.access(root, os.W_OK), "device": stat.st_dev}
+    except OSError as exc:
+        library = {"configured_path": str(root), "available": False, "readable": False, "writable": False, "error": str(exc)}
+    try:
+        db_path = settings.database_path
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(str(db_path), timeout=3) as db:
+            db.execute("SELECT 1")
+            row = db.execute("SELECT COUNT(*) FROM library_cache").fetchone()
+        database = {"available": True, "cached_comics": int(row[0])}
+    except (sqlite3.Error, OSError) as exc:
+        database = {"available": False, "error": str(exc)}
+    _, scan = _cached_library(settings.database_path)
+    return {"service":"comicbox-server", "version":app.version, "library":library, "database":database, "scan":scan}
+
+@app.get("/admin")
+def admin_page():
+    page = Path(__file__).resolve().parent.parent / "web" / "admin.html"
+    if not page.is_file(): raise HTTPException(status_code=404, detail="Admin 页面不存在")
+    return FileResponse(page)
 
 # Serve the bundled web client from the same origin as the API.
 WEB_ROOT = Path(__file__).resolve().parent.parent / "web"

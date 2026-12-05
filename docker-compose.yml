@@ -12,7 +12,7 @@ services:
       COMICBOX_DATABASE_PATH: /data/comicbox-server.sqlite3
     volumes:
       # Read-only by design in alpha.1; do not change to rw yet.
-      - /mnt/MyCloudHome/Comics:/library:ro
+      - "${COMICBOX_LIBRARY_HOST_PATH:-/mnt/MyCloudHome/Comics}:/library:ro"
       - comicbox_data:/data
     security_opt:
       - no-new-privileges:true

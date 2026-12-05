@@ -44,3 +44,43 @@ COMICBOX_LIBRARY_ROOT=/path/to/Comics uvicorn app.main:app --host 127.0.0.1 --po
 ## Web Alpha 1.5 — Requirements 26–28
 
 See `WEB-ALPHA1-REQUIREMENTS-26-28.md` for desktop scroll-step control, dedicated folder covers, and CBX metadata-aware numeric sorting.
+
+## Docker deployment: configure one library directory
+
+The server supports one library directory in Alpha 1. The host-side directory is
+configurable without changing Python source code.
+
+1. In the repository root, copy `.env.example` to `.env`.
+2. Edit `COMICBOX_LIBRARY_HOST_PATH` in `.env` to the absolute path of the
+   directory containing your CBZ/CBX files on the Docker host.
+3. Start or update the service with `docker compose up -d`.
+
+Example:
+
+```dotenv
+COMICBOX_LIBRARY_HOST_PATH=/mnt/MyCloudHome/Comics
+```
+
+The Compose file mounts that host directory read-only at `/library` inside the
+container. `COMICBOX_LIBRARY_ROOT` therefore remains `/library`; it is the
+container path, not the NAS/host path. The database remains in the independent
+`comicbox_data` Docker volume and is not moved when the library path changes.
+
+For a different NAS share, first mount the share on the Docker host, then set
+`COMICBOX_LIBRARY_HOST_PATH` to that mounted directory. The directory must
+exist and be readable by Docker. Keep the `:ro` mount option: Alpha 1 is
+intentionally read-only.
+
+If `.env` is not created, the Compose file keeps the previous default
+`/mnt/MyCloudHome/Comics` for backward compatibility.
+
+
+## Admin 管理后台（Alpha 1）
+
+- 管理入口：`/admin`
+- 状态 API：`GET /api/admin/status`
+- 登录 API：`POST /api/admin/login`
+- 概览 API：`GET /api/admin/overview`（需要管理员会话）
+- 退出 API：`POST /api/admin/logout`
+
+首次启用前，在容器环境变量中设置 `COMICBOX_ADMIN_PASSWORD`。建议同时设置独立的 `COMICBOX_ADMIN_SECRET`（随机长密钥）。不要把密码或密钥提交到 Git。会话使用 HttpOnly、SameSite=Strict Cookie，默认有效期 8 小时。HTTPS 部署可设置 `COMICBOX_ADMIN_COOKIE_SECURE=1`。本阶段只读，不修改 NAS 挂载或漫画目录。

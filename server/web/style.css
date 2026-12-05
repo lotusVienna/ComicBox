@@ -72,12 +72,12 @@
 
 
 /* Requirement 29: translucent previous/next comic controls at comic boundaries */
-.comic-edge-nav{position:fixed;z-index:8;right:22px;bottom:24px;display:flex;gap:10px;pointer-events:none}
+.comic-edge-nav{position:fixed;z-index:8;left:50%;right:auto;bottom:24px;transform:translateX(-50%);display:flex;justify-content:center;align-items:center;gap:12px;pointer-events:none;width:max-content;max-width:calc(100vw - 28px)}
 .edge-nav-button{pointer-events:auto;border:1px solid #b7aaff88;background:rgba(38,34,61,.68);color:#f3efff;border-radius:999px;padding:11px 17px;font:inherit;font-size:13px;backdrop-filter:blur(10px);box-shadow:0 4px 18px #0005;opacity:.72;cursor:pointer;transition:opacity .18s,background .18s,transform .18s}
 .edge-nav-button:hover{opacity:1;background:rgba(75,63,119,.9);transform:translateY(-2px)}
 .edge-nav-button:active{transform:scale(.97)}
 .edge-nav-button[hidden]{display:none!important}
-@media(max-width:650px){.comic-edge-nav{right:12px;bottom:calc(14px + env(safe-area-inset-bottom));gap:7px}.edge-nav-button{padding:10px 14px;font-size:12px;opacity:.78;background:rgba(38,34,61,.72)}}
+@media(max-width:650px){.comic-edge-nav{left:50%;right:auto;bottom:calc(14px + env(safe-area-inset-bottom));transform:translateX(-50%);gap:8px;max-width:calc(100vw - 24px)}.edge-nav-button{padding:10px 14px;font-size:12px;opacity:.82;background:rgba(38,34,61,.76)}}
 
 
 /* Requirement 29: square folder-entry covers on desktop and mobile.

@@ -1,0 +1,87 @@
+from fastapi.testclient import TestClient
+from app.main import app
+from app import main
+from pathlib import Path
+import zipfile
+from io import BytesIO
+from PIL import Image
+
+def test_health():
+    client = TestClient(app)
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+def test_library_and_page_endpoint(tmp_path, monkeypatch):
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(image, "PNG")
+    with zipfile.ZipFile(tmp_path / "demo.cbz", "w") as archive:
+        archive.writestr("1.png", image.getvalue())
+    monkeypatch.setattr(main.settings, "library_root", tmp_path)
+    # The UUID index must use a writable test-local database, not the server default /data path.
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
+    client = TestClient(app)
+    import time
+    response = client.get("/api/library")
+    assert response.status_code == 200
+    for _ in range(50):
+        if response.json().get("count") == 1:
+            break
+        time.sleep(0.05)
+        response = client.get("/api/library")
+    assert response.json()["count"] == 1
+    item = response.json()["items"][0]
+    assert item["id"] == "demo.cbz"
+    assert item["comic_id"]
+    page = client.get("/api/comics/demo.cbz/pages/1")
+    assert page.status_code == 200
+    assert page.headers["content-type"] == "image/png"
+
+
+def test_web_homepage():
+    client = TestClient(app)
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "ComicBox" in response.text
+    assert '<script src="/app.js?v=alpha1.4" defer></script>' in response.text
+    assert 'id="category-nav"' in response.text
+    assert '开始阅读' in (client.get('/app.js').text)
+
+
+def test_web_assets():
+    client = TestClient(app)
+    response = client.get("/app.js")
+    assert response.status_code == 200
+    assert "loadLibrary" in response.text
+    assert "CACHE_KEY" in response.text
+    assert "全部漫画库" in response.text
+    assert "后台检查 NAS" in response.text
+    assert "reader-page" in response.text
+    assert "checkHealth" in response.text
+    assert "function folderTree()" in response.text
+    assert "function folderCover(folder)" in response.text
+    assert "function scrollReader(direction)" in response.text
+    assert "switchComic(1)" in response.text
+
+
+def test_reading_progress_roundtrip(tmp_path, monkeypatch):
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(image, "PNG")
+    with zipfile.ZipFile(tmp_path / "demo.cbz", "w") as archive:
+        archive.writestr("1.png", image.getvalue())
+    monkeypatch.setattr(main.settings, "library_root", tmp_path)
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
+    client = TestClient(app)
+    saved = client.put("/api/comics/demo.cbz/progress", json={"page": 3})
+    assert saved.status_code == 200
+    assert saved.json()["page"] == 3
+    import time
+    payload = client.get("/api/library").json()
+    for _ in range(50):
+        if payload.get("items"):
+            break
+        time.sleep(0.05)
+        payload = client.get("/api/library").json()
+    item = payload["items"][0]
+    assert item["last_page"] == 3

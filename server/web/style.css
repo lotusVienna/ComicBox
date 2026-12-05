@@ -166,3 +166,20 @@
   .mobile-sort{flex:0 0 142px;width:142px;margin-left:auto}
   #mobile-sort-trigger{height:42px;padding:0 12px;white-space:nowrap}
 }
+
+/* Reader edge navigation: hover reveal on desktop, scroll reveal on mobile */
+.comic-edge-nav{opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s ease}
+.comic-edge-nav.edge-nav-visible{opacity:1;visibility:visible}
+.comic-edge-nav.edge-nav-boundary{opacity:1;visibility:visible}
+@media (hover:hover) and (min-width:651px){
+ .comic-edge-nav:not(.edge-nav-visible){pointer-events:none}
+}
+@media (max-width:650px){
+ .comic-edge-nav{opacity:0;visibility:hidden;pointer-events:none}
+ .comic-edge-nav.edge-nav-visible,.comic-edge-nav.edge-nav-boundary{opacity:1;visibility:visible;pointer-events:auto}
+}
+#folder-up{display:none!important}
+.folder-card{display:flex;flex-direction:column;min-height:100%}
+.folder-card-hint{margin-top:auto;padding-top:12px;display:flex;align-items:center;justify-content:space-between;color:var(--accent);font-size:12px;opacity:.82}
+.folder-card-hint span:last-child{font-size:19px;line-height:1}
+.folder-card:hover .folder-card-hint{opacity:1}

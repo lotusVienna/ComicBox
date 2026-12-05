@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, FileResponse
 from .config import settings
-from .admin import router as admin_router, require_admin
+from .admin import router as admin_router, require_admin, account_exists, is_authenticated
 from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
 
 @asynccontextmanager
@@ -32,6 +32,30 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def authentication_gate(request: Request, call_next):
+    path = request.url.path
+    public_paths = {
+        "/api/health", "/api/auth/status", "/api/auth/setup",
+        "/api/auth/login", "/api/auth/logout",
+        "/style.css", "/app.js", "/comicbox-logo.png", "/favicon.ico",
+    }
+    if path in public_paths or path.startswith("/assets/"):
+        return await call_next(request)
+    if is_authenticated(request):
+        return await call_next(request)
+    if path in {"/", "/admin", "/admin/"}:
+        auth_file = Path(__file__).resolve().parent.parent / "web" / "auth.html"
+        if auth_file.is_file():
+            return FileResponse(auth_file)
+    if path.startswith("/api/"):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "请先登录 ComicBox"}, status_code=401)
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/", status_code=303)
+
 
 # Persistent library snapshot: the Web UI reads SQLite immediately and never
 # waits for a NAS walk. A background worker refreshes the snapshot.

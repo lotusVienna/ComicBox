@@ -7,8 +7,25 @@ import zipfile
 from io import BytesIO
 from PIL import Image
 
-def test_health():
+import pytest
+
+@pytest.fixture(autouse=True)
+def _isolate_auth_database(tmp_path, monkeypatch):
+    monkeypatch.setattr(main.settings, "database_path", tmp_path / "test-server.sqlite3")
+
+
+def _authenticated_client():
     client = TestClient(app)
+    status = client.get("/api/auth/status").json()
+    if not status["initialized"]:
+        client.post("/api/auth/setup", json={"username": "comicadmin", "password": "StrongPass!234"})
+    else:
+        client.post("/api/auth/login", json={"username": "comicadmin", "password": "StrongPass!234"})
+    return client
+
+
+def test_health():
+    client = _authenticated_client()
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
@@ -22,7 +39,7 @@ def test_library_and_page_endpoint(tmp_path, monkeypatch):
     # The UUID index must use a writable test-local database, not the server default /data path.
     monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
     monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
-    client = TestClient(app)
+    client = _authenticated_client()
     import time
     response = client.get("/api/library")
     assert response.status_code == 200
@@ -41,7 +58,7 @@ def test_library_and_page_endpoint(tmp_path, monkeypatch):
 
 
 def test_web_homepage():
-    client = TestClient(app)
+    client = _authenticated_client()
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
@@ -59,7 +76,7 @@ def test_web_homepage():
 
 
 def test_web_assets():
-    client = TestClient(app)
+    client = _authenticated_client()
     response = client.get("/app.js")
     assert response.status_code == 200
     logo = client.get("/comicbox-logo.png")
@@ -84,7 +101,7 @@ def test_reading_progress_roundtrip(tmp_path, monkeypatch):
         archive.writestr("1.png", image.getvalue())
     monkeypatch.setattr(main.settings, "library_root", tmp_path)
     monkeypatch.setattr(main.settings, "database_path", tmp_path / "comicbox-test.sqlite3")
-    client = TestClient(app)
+    client = _authenticated_client()
     saved = client.put("/api/comics/demo.cbz/progress", json={"page": 3})
     assert saved.status_code == 200
     assert saved.json()["page"] == 3
@@ -111,7 +128,7 @@ def test_folder_cover_priority_and_endpoint(tmp_path, monkeypatch):
     assert find_folder_cover(tmp_path, "series").name == "cover.jpg"
     (folder / "cover.jpg").unlink()
     assert find_folder_cover(tmp_path, "series").name == "cover1.webp"
-    client = TestClient(app)
+    client = _authenticated_client()
     response = client.get("/api/folders/series/cover")
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"
@@ -119,7 +136,7 @@ def test_folder_cover_priority_and_endpoint(tmp_path, monkeypatch):
 
 
 def test_reader_scroll_setting_and_metadata_sorting():
-    client = TestClient(app)
+    client = _authenticated_client()
     page = client.get("/")
     assert 'id="scroll-step"' in page.text
     script = client.get("/app.js").text
@@ -130,7 +147,7 @@ def test_reader_scroll_setting_and_metadata_sorting():
 
 
 def test_mobile_library_controls():
-    client = TestClient(app)
+    client = _authenticated_client()
     response = client.get("/")
     assert response.status_code == 200
     html = response.text

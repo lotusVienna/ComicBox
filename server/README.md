@@ -78,24 +78,18 @@ If `.env` is not created, the Compose file keeps the previous default
 ## Admin 管理后台（Alpha 1）
 
 - 管理入口：`/admin`
-- 状态 API：`GET /api/admin/status`
-- 登录 API：`POST /api/admin/login`
+- 认证状态 API：`GET /api/auth/status`
+- 首次初始化：`POST /api/auth/setup`；登录：`POST /api/auth/login`
 - 概览 API：`GET /api/admin/overview`（需要管理员会话）
-- 退出 API：`POST /api/admin/logout`
+- 退出 API：`POST /api/auth/logout`
 
-本版本采用 Resend 无密码邮箱验证登录，不再使用 `COMICBOX_ADMIN_PASSWORD`。登录和设备会话配置见下方 Resend 章节。本阶段只读，不修改 NAS 挂载或漫画目录。
+本版本采用本地管理员账号密码登录。首次部署时在网页创建账号；登录后默认保持 30 天。本阶段只读，不修改 NAS 挂载或漫画目录。
 
-## Admin email sign-in (Resend)
+## Admin 本地账号密码认证
 
-Admin uses passwordless email verification. Configure these variables in the deployment `.env` file (never commit that file):
-
-- `COMICBOX_ADMIN_EMAIL`: the single pre-authorized administrator mailbox.
-- `RESEND_API_KEY`: Resend API key.
-- `RESEND_FROM_EMAIL`: verified sender, for example `noreply@ledger.lofla.at`.
-- `COMICBOX_DEVICE_TOKEN_DAYS`: device session lifetime in days (default 30; maximum 90).
-- `COMICBOX_ADMIN_BASE_URL`: externally reachable base URL used in email links, e.g. `http://192.168.1.10:8780`.
-- `COMICBOX_ADMIN_COOKIE_SECURE`: set to `1` when Admin is served over HTTPS; keep `0` only for a trusted LAN HTTP deployment.
-
-The email link expires after 10 minutes and is single-use. Each verified browser receives an independent HttpOnly device cookie; only a SHA-256 hash is stored in SQLite. Device sessions expire after the configured fixed lifetime and can be revoked from the Admin device API. The request-link endpoint returns a generic response for non-authorized email addresses and is rate-limited to five requests per 15 minutes per client IP.
-
-The Admin routes are `/admin`, `/admin/verify`, and `/api/admin/*`. The device list is `GET /api/admin/devices`; revoke one device with `DELETE /api/admin/devices/{device_id}`; revoke all sessions with `POST /api/admin/devices/revoke-all`.
+- 首次部署打开 `http://服务器IP:8780/`，创建唯一管理员账号和至少 10 位密码。
+- 登录后阅读器、漫画 API 与 `/admin` 后台共用登录状态。
+- 会话使用 HttpOnly、SameSite=Strict Cookie，默认有效期 30 天；可通过 `COMICBOX_DEVICE_TOKEN_DAYS` 调整（1–90 天）。
+- 管理员账号和会话保存在 SQLite 数据库 `/data/comicbox-server.sqlite3`，因此迁移服务器时应备份并恢复 `comicbox_data` 数据卷。
+- 忘记密码：执行 `docker exec -it comicbox-server python -m app.admin_cli`，按提示输入新密码。重置会撤销所有已有设备会话。
+- 不使用 Resend、邮箱地址或邮件验证。`COMICBOX_ADMIN_COOKIE_SECURE=1` 仅在 HTTPS 部署时启用。

@@ -149,3 +149,20 @@
   .mobile-sort-group button:active,.mobile-sort-group button:hover{background:#332d55}
   .mobile-sort-divider{height:1px;margin:7px 13px;background:linear-gradient(90deg,transparent,#555b6b 12%,#555b6b 88%,transparent)}
 }
+
+
+/* Alpha 1.12: desktop sticky toolbar and responsive sort/header alignment */
+.header-action-button{width:42px;height:42px;min-width:42px;flex:0 0 42px;display:inline-flex;align-items:center;justify-content:center;padding:0;line-height:1}
+@media(min-width:851px){
+  .toolbar{position:sticky;top:0;z-index:30;align-items:center;padding:10px 0;background:linear-gradient(180deg,var(--bg) 0%,var(--bg) 88%,transparent 100%);backdrop-filter:blur(10px)}
+  .toolbar .search{min-width:220px}
+  .toolbar #sort{flex:0 0 190px;height:42px}
+}
+@media(max-width:850px){
+  .top-actions{gap:8px}
+  .header-action-button{width:42px;height:42px;min-width:42px;flex:0 0 42px;padding:0}
+  .toolbar{align-items:center;justify-content:flex-end}
+  .toolbar .search{flex:1 0 100%;width:100%}
+  .mobile-sort{flex:0 0 142px;width:142px;margin-left:auto}
+  #mobile-sort-trigger{height:42px;padding:0 12px;white-space:nowrap}
+}

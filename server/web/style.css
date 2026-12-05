@@ -216,3 +216,13 @@
 .global-back-button{flex:0 0 auto;min-height:38px;padding:7px 13px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);font:inherit;white-space:nowrap;cursor:pointer;margin-right:12px}.global-back-button:disabled{opacity:.42;cursor:default}
 .topbar{justify-content:flex-start}.brand{flex:0 0 auto}.top-actions{margin-left:auto}
 @media(max-width:700px){.global-back-button{min-height:36px;padding:6px 10px;margin-right:8px;font-size:13px}.topbar{padding:0 10px}.brand{gap:7px;font-size:17px}.brand-mark{width:40px;height:40px;flex-basis:40px}.top-actions{gap:6px}}
+
+
+/* Alpha 1.16: crisp inline-SVG refresh control */
+.refresh-button{color:var(--text);}
+.refresh-icon{display:block;width:22px;height:22px;overflow:visible;}
+.refresh-ring,.refresh-arrow{fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;}
+.refresh-button:hover .refresh-icon{color:#b4a8ff;}
+.refresh-button.is-refreshing .refresh-icon{animation:comicbox-refresh-spin .8s ease-in-out infinite;}
+@keyframes comicbox-refresh-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.refresh-button.is-refreshing .refresh-icon{animation:none}}

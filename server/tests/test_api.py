@@ -44,7 +44,7 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.4" defer></script>' in response.text
+    assert '<script src="/app.js?v=alpha1.5" defer></script>' in response.text
     assert 'id="category-nav"' in response.text
     assert '开始阅读' in (client.get('/app.js').text)
 
@@ -85,3 +85,33 @@ def test_reading_progress_roundtrip(tmp_path, monkeypatch):
         payload = client.get("/api/library").json()
     item = payload["items"][0]
     assert item["last_page"] == 3
+
+
+def test_folder_cover_priority_and_endpoint(tmp_path, monkeypatch):
+    folder = tmp_path / "series"
+    folder.mkdir()
+    # Deliberately create a lower-priority numbered cover first.
+    Image.new("RGB", (8, 8), "red").save(folder / "cover2.png")
+    Image.new("RGB", (8, 8), "green").save(folder / "cover1.webp")
+    Image.new("RGB", (8, 8), "blue").save(folder / "cover.jpg")
+    monkeypatch.setattr(main.settings, "library_root", tmp_path)
+    from app.library import find_folder_cover
+    assert find_folder_cover(tmp_path, "series").name == "cover.jpg"
+    (folder / "cover.jpg").unlink()
+    assert find_folder_cover(tmp_path, "series").name == "cover1.webp"
+    client = TestClient(app)
+    response = client.get("/api/folders/series/cover")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/webp"
+    assert client.get("/api/folders/../cover").status_code in (404, 422)
+
+
+def test_reader_scroll_setting_and_metadata_sorting():
+    client = TestClient(app)
+    page = client.get("/")
+    assert 'id="scroll-step"' in page.text
+    script = client.get("/app.js").text
+    assert "SCROLL_KEY" in script
+    assert "getScrollStep()" in script
+    assert "compareComic" in script
+    assert "/api/folders/" in script

@@ -39,3 +39,8 @@ COMICBOX_LIBRARY_ROOT=/path/to/Comics uvicorn app.main:app --host 127.0.0.1 --po
 - Do not expose this service directly to the internet.
 - User accounts, authorization, write grants, audit logs, reading-progress sync,
   and the browser UI are later phases; this alpha does not claim to implement them.
+
+
+## Web Alpha 1.5 — Requirements 26–28
+
+See `WEB-ALPHA1-REQUIREMENTS-26-28.md` for desktop scroll-step control, dedicated folder covers, and CBX metadata-aware numeric sorting.

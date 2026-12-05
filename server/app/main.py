@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from .config import settings
-from .library import get_page, inspect_archive, classify_comic, _archives, natural_key
+from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
 
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
               description="Read-only ComicBox library API")
@@ -210,6 +210,20 @@ def save_progress(comic_id: str, payload: ProgressUpdate):
         pass
     return {"ok": True, "page": payload.page}
 
+
+
+@app.get("/api/folders/{folder:path}/cover")
+def folder_cover(folder: str):
+    root = settings.library_root.resolve()
+    cover = find_folder_cover(root, folder)
+    if cover is None:
+        raise HTTPException(status_code=404, detail="目录封面不存在")
+    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+            ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}.get(
+                cover.suffix.lower(), "application/octet-stream")
+    return Response(content=cover.read_bytes(), media_type=mime,
+                    headers={"Cache-Control": "private, max-age=300",
+                             "X-Content-Type-Options": "nosniff"})
 
 @app.get("/api/comics/{comic_id:path}/pages/{page_number}")
 def comic_page(comic_id: str, page_number: int):

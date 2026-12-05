@@ -43,3 +43,9 @@
 .reader-page img{user-select:none;-webkit-user-drag:none}
 @media(max-width:850px){.library-sidebar{display:block;position:static;max-height:240px;overflow:auto}.category-nav{flex-direction:column;overflow:visible}.tree-row{padding-left:calc(var(--depth,0)*12px)}.tree-name{max-width:none}.sidebar-note{display:none}}
 @media(max-width:650px){.folder-cover{height:125px}.reader-stage{padding-top:0}.reader-page img{width:100%;max-width:100%}}
+
+/* Alpha 1.5: configurable desktop reader scroll distance */
+.scroll-step-control{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:11px;white-space:nowrap}
+.scroll-step-control input{width:105px;accent-color:var(--accent);cursor:pointer}
+.scroll-step-control output{min-width:32px;color:var(--text);font-variant-numeric:tabular-nums}
+@media(max-width:850px){.scroll-step-control{display:none}}

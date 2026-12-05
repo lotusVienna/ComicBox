@@ -4,6 +4,7 @@ import sqlite3
 import time
 import json
 import threading
+from contextlib import asynccontextmanager
 from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
@@ -14,8 +15,16 @@ from .config import settings
 from .admin import router as admin_router, require_admin
 from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    _ensure_library_tables(settings.database_path)
+    # Cached content is available immediately; NAS refresh runs in background.
+    _start_library_refresh()
+    yield
+
+
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
-              description="Read-only ComicBox library API")
+              description="Read-only ComicBox library API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:8780"],
@@ -134,12 +143,6 @@ def _start_library_refresh() -> bool:
     worker = threading.Thread(target=_refresh_library_snapshot, name="comicbox-library-refresh", daemon=True)
     worker.start()
     return True
-
-@app.on_event("startup")
-def _startup_library_cache() -> None:
-    _ensure_library_tables(settings.database_path)
-    # Cached content is already available to /api/library before this scan ends.
-    _start_library_refresh()
 
 @app.get("/api/health")
 def health():

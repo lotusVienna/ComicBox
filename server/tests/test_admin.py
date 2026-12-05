@@ -72,3 +72,13 @@ def test_admin_page_is_protected(client):
     assert client.get("/admin", follow_redirects=False).status_code == 200
     _setup(client)
     assert "ComicBox Admin" in client.get("/admin").text
+
+
+
+def test_setup_accepts_email_address_as_admin_username(client):
+    response = client.post(
+        "/api/auth/setup",
+        json={"username": "ye.kangkang3@gmail.com", "password": "StrongPass!234"},
+    )
+    assert response.status_code == 200
+    assert client.get("/api/auth/status").json()["username"] == "ye.kangkang3@gmail.com"

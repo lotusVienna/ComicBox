@@ -20,7 +20,7 @@ DEFAULT_SESSION_DAYS = 30
 
 
 class SetupPayload(BaseModel):
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    username: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=10, max_length=128)
 
 

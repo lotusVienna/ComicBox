@@ -44,7 +44,7 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.13" defer></script>' in response.text
+    assert '<script src="/app.js?v=alpha1.14" defer></script>' in response.text
     assert 'class="brand-mark"' in response.text
     assert 'src="/comicbox-logo.png?v=' in response.text
     assert "按主程序 A 模式浏览" not in response.text

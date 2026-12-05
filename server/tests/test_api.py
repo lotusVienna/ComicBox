@@ -44,9 +44,9 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.10" defer></script>' in response.text
+    assert '<script src="/app.js?v=alpha1.11" defer></script>' in response.text
     assert 'class="brand-mark"' in response.text
-    assert '/comicbox-logo.png?v=alpha1.10' in response.text
+    assert '/comicbox-logo.png?v=alpha1.11' in response.text
     assert "按主程序 A 模式浏览" not in response.text
     assert 'id="category-nav"' in response.text
     assert '开始阅读' in (client.get('/app.js').text)
@@ -121,3 +121,16 @@ def test_reader_scroll_setting_and_metadata_sorting():
     assert "getScrollStep()" in script
     assert "compareComic" in script
     assert "/api/folders/" in script
+
+
+def test_mobile_library_controls():
+    client = TestClient(app)
+    response = client.get("/")
+    assert response.status_code == 200
+    html = response.text
+    assert 'id="folder-menu"' in html
+    assert 'id="drawer-backdrop"' in html
+    assert 'id="mobile-sort-menu"' in html
+    assert 'data-sort="recent"' in html
+    assert 'data-sort="reading"' in html
+    assert 'id="format"' not in html

@@ -118,12 +118,18 @@ def _create_session(request: Request, response: Response):
 
 
 @router.get("/status")
-def auth_status(request: Request):
+def auth_status(request: Request, response: Response):
+    # This endpoint controls whether a device sees first-time setup or normal login.
+    # It must never be served from a browser/proxy cache: another device may have
+    # initialized the shared server database since this page was last opened.
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
     session = current_session(request)
+    initialized = account_exists()
     return {
-        "initialized": account_exists(),
+        "initialized": initialized,
         "authenticated": session is not None,
-        "username": None if not session else _account_username(),
+        "username": None if not initialized else _account_username(),
         "session_days": _session_days(),
         "expires_at": session["expires_at"] if session else None,
     }

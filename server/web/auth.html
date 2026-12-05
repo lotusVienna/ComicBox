@@ -27,7 +27,16 @@ async function api(url,body){const r=await fetch(url,{method:"POST",credentials:
  throw Error(message);
  }
  return d}
-async function init(){try{const s=await fetch("/api/auth/status",{credentials:"same-origin"}).then(r=>r.json());if(s.authenticated){location.replace("/");return}setup=!s.initialized;$("subtitle").textContent=setup?"首次部署：创建管理员账号和密码":"请输入管理员账号和密码";$("submit").textContent=setup?"创建管理员账号":"登录";$("password").autocomplete=setup?"new-password":"current-password";$("confirm").hidden=!setup;$("auth-form").hidden=false}catch(e){$("subtitle").textContent="无法连接 ComicBox Server"}}
-$("auth-form").addEventListener("submit",async e=>{e.preventDefault();$("error").textContent="";const username=$("username").value.trim(),password=$("password").value;if(setup&&password!==$("confirm").value){$("error").textContent="两次输入的密码不一致";return}try{await api(setup?"/api/auth/setup":"/api/auth/login",{username,password});location.replace("/")}catch(err){$("error").textContent=err.message}});
+async function init(){try{const s=await fetch("/api/auth/status",{credentials:"same-origin",cache:"no-store"}).then(r=>r.json());if(s.authenticated){location.replace("/");return}setup=!s.initialized;$("subtitle").textContent=setup?"首次部署：创建管理员账号和密码":"请输入管理员账号和密码";$("submit").textContent=setup?"创建管理员账号":"登录";$("password").autocomplete=setup?"new-password":"current-password";$("confirm").hidden=!setup;$("auth-form").hidden=false}catch(e){$("subtitle").textContent="无法连接 ComicBox Server"}}
+$("auth-form").addEventListener("submit",async e=>{e.preventDefault();$("error").textContent="";const username=$("username").value.trim(),password=$("password").value;if(setup&&password!==$("confirm").value){$("error").textContent="两次输入的密码不一致";return}try{await api(setup?"/api/auth/setup":"/api/auth/login",{username,password});location.replace("/")}catch(err){
+ if(setup && /已经创建|不能再次初始化/.test(err.message)){
+   setup=false;
+   $("subtitle").textContent="管理员账号已存在，请登录";
+   $("submit").textContent="登录";
+   $("confirm").hidden=true;
+   $("password").autocomplete="current-password";
+ }
+ $("error").textContent=err.message
+ }});
 init();
 </script></body></html>

@@ -82,3 +82,21 @@ def test_setup_accepts_email_address_as_admin_username(client):
     )
     assert response.status_code == 200
     assert client.get("/api/auth/status").json()["username"] == "ye.kangkang3@gmail.com"
+
+
+
+def test_auth_status_is_not_cacheable_and_reflects_account_created_on_server(client):
+    first = client.get("/api/auth/status")
+    assert first.json()["initialized"] is False
+    assert "no-store" in first.headers.get("cache-control", "")
+
+    setup = _setup(client)
+    assert setup.status_code == 200
+
+    # A fresh browser/device has no session cookie, but must see login mode,
+    # not first-time setup mode, because the account belongs to the server.
+    client.cookies.clear()
+    second = client.get("/api/auth/status")
+    assert second.json()["initialized"] is True
+    assert second.json()["authenticated"] is False
+    assert "no-store" in second.headers.get("cache-control", "")

@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app import main
 from pathlib import Path
+import re
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -44,7 +45,12 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
-    assert '<script src="/app.js?v=alpha1.14" defer></script>' in response.text
+    # Cache-busting versions change with frontend releases; verify the script is present
+    # without coupling the test to a specific version string.
+    assert re.search(r'<script src="/app\.js\?v=[^"]+" defer></script>', response.text)
+    assert 'id="global-back"' in response.text
+    assert 'id="folder-menu"' in response.text
+    assert 'id="mobile-folder-drawer"' in response.text
     assert 'class="brand-mark"' in response.text
     assert 'src="/comicbox-logo.png?v=' in response.text
     assert "按主程序 A 模式浏览" not in response.text

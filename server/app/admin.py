@@ -97,7 +97,12 @@ def _send_email(to_email: str, link: str) -> None:
     req = urllib.request.Request(
         "https://api.resend.com/emails",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "ComicBox-Admin/1.0",
+        },
         method="POST",
     )
     try:

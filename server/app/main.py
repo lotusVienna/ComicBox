@@ -289,6 +289,7 @@ def admin_overview(request: Request):
     return {"service":"comicbox-server", "version":app.version, "library":library, "database":database, "scan":scan}
 
 @app.get("/admin")
+@app.get("/admin/verify")
 def admin_page():
     page = Path(__file__).resolve().parent.parent / "web" / "admin.html"
     if not page.is_file(): raise HTTPException(status_code=404, detail="Admin 页面不存在")

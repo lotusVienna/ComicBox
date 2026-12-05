@@ -83,4 +83,19 @@ If `.env` is not created, the Compose file keeps the previous default
 - 概览 API：`GET /api/admin/overview`（需要管理员会话）
 - 退出 API：`POST /api/admin/logout`
 
-首次启用前，在容器环境变量中设置 `COMICBOX_ADMIN_PASSWORD`。建议同时设置独立的 `COMICBOX_ADMIN_SECRET`（随机长密钥）。不要把密码或密钥提交到 Git。会话使用 HttpOnly、SameSite=Strict Cookie，默认有效期 8 小时。HTTPS 部署可设置 `COMICBOX_ADMIN_COOKIE_SECURE=1`。本阶段只读，不修改 NAS 挂载或漫画目录。
+本版本采用 Resend 无密码邮箱验证登录，不再使用 `COMICBOX_ADMIN_PASSWORD`。登录和设备会话配置见下方 Resend 章节。本阶段只读，不修改 NAS 挂载或漫画目录。
+
+## Admin email sign-in (Resend)
+
+Admin uses passwordless email verification. Configure these variables in the deployment `.env` file (never commit that file):
+
+- `COMICBOX_ADMIN_EMAIL`: the single pre-authorized administrator mailbox.
+- `RESEND_API_KEY`: Resend API key.
+- `RESEND_FROM_EMAIL`: verified sender, for example `noreply@ledger.lofla.at`.
+- `COMICBOX_DEVICE_TOKEN_DAYS`: device session lifetime in days (default 30; maximum 90).
+- `COMICBOX_ADMIN_BASE_URL`: externally reachable base URL used in email links, e.g. `http://192.168.1.10:8780`.
+- `COMICBOX_ADMIN_COOKIE_SECURE`: set to `1` when Admin is served over HTTPS; keep `0` only for a trusted LAN HTTP deployment.
+
+The email link expires after 10 minutes and is single-use. Each verified browser receives an independent HttpOnly device cookie; only a SHA-256 hash is stored in SQLite. Device sessions expire after the configured fixed lifetime and can be revoked from the Admin device API. The request-link endpoint returns a generic response for non-authorized email addresses and is rate-limited to five requests per 15 minutes per client IP.
+
+The Admin routes are `/admin`, `/admin/verify`, and `/api/admin/*`. The device list is `GET /api/admin/devices`; revoke one device with `DELETE /api/admin/devices/{device_id}`; revoke all sessions with `POST /api/admin/devices/revoke-all`.

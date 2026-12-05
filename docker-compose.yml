@@ -10,6 +10,12 @@ services:
     environment:
       COMICBOX_LIBRARY_ROOT: /library
       COMICBOX_DATABASE_PATH: /data/comicbox-server.sqlite3
+      COMICBOX_ADMIN_EMAIL: ${COMICBOX_ADMIN_EMAIL:-}
+      COMICBOX_ADMIN_BASE_URL: ${COMICBOX_ADMIN_BASE_URL:-}
+      COMICBOX_DEVICE_TOKEN_DAYS: ${COMICBOX_DEVICE_TOKEN_DAYS:-30}
+      COMICBOX_ADMIN_COOKIE_SECURE: ${COMICBOX_ADMIN_COOKIE_SECURE:-0}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-}
     volumes:
       # Read-only by design in alpha.1; do not change to rw yet.
       - "${COMICBOX_LIBRARY_HOST_PATH:-/mnt/MyCloudHome/Comics}:/library:ro"

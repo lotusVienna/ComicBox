@@ -49,3 +49,23 @@
 .scroll-step-control input{width:105px;accent-color:var(--accent);cursor:pointer}
 .scroll-step-control output{min-width:32px;color:var(--text);font-variant-numeric:tabular-nums}
 @media(max-width:850px){.scroll-step-control{display:none}}
+
+
+/* Card layout fix: align reading actions and clamp titles to two lines */
+.comic-grid{align-items:stretch}
+.comic-card{display:flex;flex-direction:column;height:100%;min-height:0}
+.comic-card .cover{flex:0 0 auto}
+.comic-card .comic-title{
+  height:calc(1.45em * 2);
+  min-height:calc(1.45em * 2);
+  max-height:calc(1.45em * 2);
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  overflow-wrap:anywhere;
+}
+.comic-card .comic-sub{min-height:1.5em}
+.comic-card .comic-actions{margin-top:auto;padding-top:8px}
+.comic-card .read-button{display:block;width:100%;white-space:nowrap}

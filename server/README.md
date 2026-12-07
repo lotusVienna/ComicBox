@@ -1,4 +1,4 @@
-# ComicBox Server (alpha.1)
+# ComicBox Server (alpha.1) 
 
 A read-only API for browsing existing ComicBox CBZ and CBX archives.
 

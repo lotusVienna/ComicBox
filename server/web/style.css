@@ -185,16 +185,18 @@
 .folder-card:hover .folder-card-hint{opacity:1}
 
 /* Alpha 1.14: reliable global mobile folder drawer, paired search/sort and 2s reader controls */
-.mobile-folder-drawer{display:none}
+/* Alpha 1.17: shared directory drawer for desktop and mobile readers */
+.mobile-folder-drawer{display:block;position:fixed;z-index:71;left:0;top:60px;bottom:0;width:min(360px,86vw);max-height:calc(100dvh - 60px);overflow-y:auto;overscroll-behavior:contain;padding:18px 14px 28px;border:1px solid var(--line);border-left:0;border-radius:0 16px 16px 0;background:#171a21;box-shadow:18px 0 42px #0008;transform:translateX(-105%);visibility:hidden;pointer-events:none;transition:transform .22s ease,visibility .22s}
+.mobile-folder-drawer h2{font-size:15px;margin:0 0 14px;padding:0 7px;color:#dfe1e8}
+.mobile-folder-drawer .category-nav{display:flex;flex-direction:column;gap:2px;overflow:visible}
+.mobile-folder-drawer .tree-row{display:flex}
+.mobile-folder-drawer .tree-name{width:100%;text-align:left}
+body.drawer-open .mobile-folder-drawer{transform:translateX(0);visibility:visible;pointer-events:auto}
+.drawer-backdrop:not([hidden]){display:block;position:fixed;z-index:70;inset:60px 0 0;background:#0009;backdrop-filter:blur(2px)}
+.drawer-backdrop[hidden]{display:none}
+body.drawer-open{overflow:hidden}
 @media(max-width:850px){
-  .mobile-folder-drawer{display:block;position:fixed;z-index:61;left:0;top:60px;bottom:0;width:min(84vw,350px);overflow-y:auto;overscroll-behavior:contain;padding:18px 14px 28px;border:1px solid var(--line);border-left:0;border-radius:0 16px 16px 0;background:#171a21;box-shadow:18px 0 42px #0008;transform:translateX(-105%);visibility:hidden;transition:transform .22s ease,visibility .22s}
-  .mobile-folder-drawer h2{font-size:15px;margin:0 0 14px;padding:0 7px;color:#dfe1e8}
-  .mobile-folder-drawer .category-nav{display:flex;flex-direction:column;gap:2px;overflow:visible}
-  .mobile-folder-drawer .tree-row{display:flex}
-  .mobile-folder-drawer .tree-name{width:100%;text-align:left}
-  body.drawer-open .mobile-folder-drawer{transform:translateX(0);visibility:visible}
-  .drawer-backdrop{display:block;position:fixed;z-index:60;inset:60px 0 0;background:#0009}
-  .drawer-backdrop[hidden]{display:none}
+  .mobile-folder-drawer{width:min(84vw,350px);padding:18px 14px 28px}
   .toolbar{display:flex;flex-wrap:nowrap;align-items:stretch;gap:9px}
   .toolbar .search{flex:1 1 auto;min-width:0;width:0;height:44px}
   .toolbar .mobile-sort{display:block;flex:0 0 clamp(112px,34%,150px);min-width:0}

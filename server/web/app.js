@@ -106,13 +106,14 @@ const adminTitles={dashboard:["仪表盘","漫画库与服务运行情况总览"
 function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];if(page==="settings")loadAdminSettings();}
 function openAdmin(){["library-view","detail-view","reader-view","admin-view"].forEach(id=>$(id).hidden=id!=="admin-view");document.body.classList.remove("library-active","reader-active");document.body.classList.add("admin-active");window.scrollTo(0,0);showAdminPage("dashboard");}
 function closeAdmin(){document.body.classList.remove("admin-active");show("library-view");}
-$("admin-open").onclick=openAdmin;$("admin-back").onclick=closeAdmin;$("admin-nav").onclick=e=>{const b=e.target.closest("button[data-admin-page]");if(b)showAdminPage(b.dataset.adminPage)};document.querySelectorAll("[data-admin-jump]").forEach(b=>b.onclick=()=>showAdminPage(b.dataset.adminJump));
+$("admin-open").onclick=openAdmin;$("admin-nav").onclick=e=>{const b=e.target.closest("button[data-admin-page]");if(b)showAdminPage(b.dataset.adminPage)};document.querySelectorAll("[data-admin-jump]").forEach(b=>b.onclick=()=>showAdminPage(b.dataset.adminJump));
 
 async function loadAdminSettings(){
  const message=$("admin-settings-message");message.textContent="正在读取服务器配置…";message.className="admin-settings-message";
  try{
   const cfg=await(await api("/api/admin/settings")).json();
   $("setting-library-root").textContent=cfg.library_root||"—";
+  $("setting-library-input").value=cfg.library_root||"";
   $("setting-database-path").textContent=cfg.database_path||"—";
   $("setting-host").textContent=cfg.host||"—";
   $("setting-port").textContent=String(cfg.port??"—");
@@ -129,6 +130,22 @@ $("admin-settings-reload").onclick=loadAdminSettings;
 $("admin-test-api").onclick=async()=>{const out=$("setting-api-result");out.textContent="检测中…";try{const result=await(await api("/api/health")).json();out.textContent=result.status==="ok"?`连接正常 · ${result.version||"API OK"}`:"服务返回异常状态";}catch(err){out.textContent=`连接失败：${err.message||err}`;}};
 $("admin-test-library").onclick=async()=>{const out=$("setting-library-result");out.textContent="检测中…";try{const cfg=await(await api("/api/admin/settings")).json();out.textContent=cfg.library_available?`目录可访问：${cfg.library_root}`:`目录不可访问：${cfg.library_root}`;}catch(err){out.textContent=`检测失败：${err.message||err}`;}};
 $("admin-test-db").onclick=async()=>{const out=$("setting-db-result");out.textContent="检测中…";try{const cfg=await(await api("/api/admin/settings")).json();out.textContent=cfg.database_exists?`数据库文件存在 · ${formatBytes(cfg.database_size)}`:"数据库文件尚未创建";}catch(err){out.textContent=`检测失败：${err.message||err}`;}};
+$("admin-save-library-root").onclick=async()=>{
+ const input=$("setting-library-input"),button=$("admin-save-library-root"),path=input.value.trim();
+ if(!path){$("admin-settings-message").textContent="请输入漫画库目录路径。";$("admin-settings-message").className="admin-settings-message error";return;}
+ if(!confirm(`确定将漫画库根目录切换为：\\n${path}\\n\\n不会移动或删除原漫画文件，切换后会重新扫描索引。`))return;
+ button.disabled=true;button.textContent="正在应用…";
+ try{
+  const response=await api("/api/admin/library-root",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path})});
+  const result=await response.json();
+  $("admin-settings-message").textContent=`路径已切换为 ${result.library_root}。后台正在重新建立索引。`;
+  $("admin-settings-message").className="admin-settings-message success";
+  await loadAdminSettings();
+ }catch(err){
+  $("admin-settings-message").textContent=`更改失败：${err.message||err}`;
+  $("admin-settings-message").className="admin-settings-message error";
+ }finally{button.disabled=false;button.textContent="应用路径";}
+};
 document.querySelectorAll("[data-copy-setting]").forEach(button=>button.onclick=async()=>{const value=$(button.dataset.copySetting)?.textContent||"";if(!value||value==="—")return;try{await navigator.clipboard.writeText(value);button.textContent="已复制";setTimeout(()=>button.textContent="复制",1200);}catch{button.textContent="复制失败";setTimeout(()=>button.textContent="复制",1200);}});
 
 // Alpha 1.23: initialize the visible library view state before loading cached or fresh data.

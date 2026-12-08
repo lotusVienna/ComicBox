@@ -2,6 +2,7 @@ import zipfile
 import sqlite3
 import time
 import json
+import os
 import threading
 from pydantic import BaseModel, Field
 from pathlib import Path
@@ -135,6 +136,7 @@ def _start_library_refresh() -> bool:
 
 @app.on_event("startup")
 def _startup_library_cache() -> None:
+    _load_runtime_config()
     _ensure_library_tables(settings.database_path)
     # Cached content is already available to /api/library before this scan ends.
     _start_library_refresh()
@@ -199,6 +201,74 @@ def refresh_library():
     items, cache_state = _cached_library(settings.database_path)
     return {"ok": True, "started": started, "scanning": True, "cached_count": len(items),
             "cache_updated_at": cache_state["last_scan"]}
+
+class LibraryRootUpdate(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+
+
+def _runtime_config_path() -> Path:
+    return settings.database_path.parent / "comicbox-runtime.json"
+
+
+def _load_runtime_config() -> None:
+    """Load persisted UI-managed settings, keeping the original mounted root as boundary."""
+    config_path = _runtime_config_path()
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+        mount_root = Path(data.get("library_mount_root") or settings.library_root).resolve()
+        selected_root = Path(data.get("library_root") or settings.library_root).resolve()
+        selected_root.relative_to(mount_root)
+        if selected_root.is_dir() and os.access(selected_root, os.R_OK | os.X_OK):
+            settings.library_root = selected_root
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return
+
+
+def _save_runtime_library_root(new_root: Path) -> None:
+    config_path = _runtime_config_path()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        current = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        current = {}
+    mount_root = current.get("library_mount_root") or str(settings.library_root.resolve())
+    payload = {"library_mount_root": mount_root, "library_root": str(new_root)}
+    temp_path = config_path.with_suffix(".json.tmp")
+    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp_path.replace(config_path)
+
+
+@app.post("/api/admin/library-root")
+def update_library_root(payload: LibraryRootUpdate):
+    """Change the active library directory within the existing Docker mount."""
+    candidate = Path(payload.path).expanduser()
+    if not candidate.is_absolute():
+        raise HTTPException(status_code=400, detail="请输入容器内的绝对路径")
+    try:
+        candidate = candidate.resolve(strict=True)
+    except OSError:
+        raise HTTPException(status_code=400, detail="目录不存在或无法访问")
+    try:
+        config_data = json.loads(_runtime_config_path().read_text(encoding="utf-8"))
+        mount_root = Path(config_data.get("library_mount_root") or settings.library_root).resolve()
+    except (OSError, json.JSONDecodeError, AttributeError):
+        mount_root = settings.library_root.resolve()
+    try:
+        candidate.relative_to(mount_root)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"为保护容器安全，只能选择已挂载漫画目录 {mount_root} 内的路径")
+    if not candidate.is_dir() or not os.access(candidate, os.R_OK | os.X_OK):
+        raise HTTPException(status_code=400, detail="目标不是可读取的目录")
+    if _scan_lock.locked():
+        raise HTTPException(status_code=409, detail="当前正在扫描，请等待扫描完成后再更改路径")
+    try:
+        _save_runtime_library_root(candidate)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"保存配置失败：{exc}")
+    settings.library_root = candidate
+    _start_library_refresh()
+    return {"ok": True, "library_root": str(candidate), "scan_started": True}
+
 
 class ProgressUpdate(BaseModel):
     page: int = Field(ge=1, le=100000)

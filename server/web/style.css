@@ -299,3 +299,16 @@ body.drawer-open{overflow:hidden}
 .admin-settings-note{margin-top:15px;padding:15px 17px;border:1px solid #343947;border-radius:9px;background:#191c24;color:#c7ccd6;font-size:11px}
 .admin-settings-note p{margin:7px 0 0;color:#858d9c;line-height:1.7}
 @media(max-width:700px){.admin-open-button{width:42px;height:42px;min-width:42px;padding:0}.admin-settings-grid{grid-template-columns:1fr}.admin-settings-card:last-child{grid-column:auto}.setting-value{justify-content:flex-start;max-width:100%;flex-wrap:wrap}.setting-value code{max-width:calc(100vw - 120px)}.admin-settings-toolbar{align-items:flex-start}.admin-check-row{gap:8px}.admin-check-row small{max-width:58vw}}
+
+/* Admin settings v3: path editing and compact reload icon */
+.admin-header-actions{gap:10px}
+.admin-settings-reload-icon{width:42px;height:42px;display:inline-grid;place-items:center;padding:0;border:1px solid #49425f;border-radius:9px;background:#28243a;color:#c9bcff;cursor:pointer}
+.admin-settings-reload-icon span{font-size:38px;line-height:1;font-weight:400}
+.admin-settings-reload-icon:hover{background:#393153;border-color:#8170bd}
+.admin-path-editor{margin-top:14px;padding-top:13px;border-top:1px solid #2a2e38;display:grid;gap:8px}
+.admin-path-editor label{font-size:11px;font-weight:700;color:#dce0e9}
+.admin-path-input-row{display:flex;gap:8px;align-items:center}
+.admin-path-input-row input{flex:1;min-width:0;height:35px;padding:0 10px;border:1px solid #3b414e;border-radius:7px;background:#11141b;color:#e8eaf0;font:inherit;font-size:12px}
+.admin-path-input-row input:focus{outline:1px solid #8170bd;border-color:#8170bd}
+.admin-path-editor>small{font-size:10px;line-height:1.6;color:#818a9a}
+@media(max-width:700px){.admin-path-input-row{align-items:stretch;flex-direction:column}.admin-path-input-row .admin-action-button{min-height:36px}.admin-settings-reload-icon{width:42px;height:42px}}

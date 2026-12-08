@@ -256,3 +256,10 @@ body.drawer-open{overflow:hidden}
 
 /* Alpha 1.21: hide directory menu toggle when desktop library sidebar is already visible; keep it on detail/reader and all mobile layouts */
 @media(min-width:851px){body.library-active #folder-menu{display:none!important}}
+
+/* Alpha 1.22: hide redundant folder menu on desktop library view only */
+@media (min-width: 851px) {
+  body.library-active .folder-menu-button {
+    display: none !important;
+  }
+}

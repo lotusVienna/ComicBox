@@ -303,7 +303,7 @@ body.drawer-open{overflow:hidden}
 /* Admin settings v3: path editing and compact reload icon */
 .admin-header-actions{gap:10px}
 .admin-settings-reload-icon{width:42px;height:42px;display:inline-grid;place-items:center;padding:0;border:1px solid #49425f;border-radius:9px;background:#28243a;color:#c9bcff;cursor:pointer}
-.admin-settings-reload-icon span{font-size:38px;line-height:1;font-weight:400}
+.admin-settings-reload-icon span{font-size:19px;line-height:1;font-weight:400}
 .admin-settings-reload-icon:hover{background:#393153;border-color:#8170bd}
 .admin-path-editor{margin-top:14px;padding-top:13px;border-top:1px solid #2a2e38;display:grid;gap:8px}
 .admin-path-editor label{font-size:11px;font-weight:700;color:#dce0e9}
@@ -312,3 +312,25 @@ body.drawer-open{overflow:hidden}
 .admin-path-input-row input:focus{outline:1px solid #8170bd;border-color:#8170bd}
 .admin-path-editor>small{font-size:10px;line-height:1.6;color:#818a9a}
 @media(max-width:700px){.admin-path-input-row{align-items:stretch;flex-direction:column}.admin-path-input-row .admin-action-button{min-height:36px}.admin-settings-reload-icon{width:42px;height:42px}}
+
+/* Admin settings v4: server-side directory picker */
+.admin-path-input-row #admin-browse-library-root{background:#202536;border-color:#4b5270;color:#d4d8ff}
+.admin-picker-backdrop{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:18px;background:rgba(0,0,0,.68)}
+.admin-picker-backdrop[hidden]{display:none}
+.admin-picker-dialog{width:min(620px,96vw);max-height:min(680px,88vh);display:flex;flex-direction:column;border:1px solid #3b4050;border-radius:13px;background:#191c25;box-shadow:0 24px 80px rgba(0,0,0,.55);color:#e8eaf0;overflow:hidden}
+.admin-picker-header{display:flex;justify-content:space-between;align-items:center;padding:17px 19px;border-bottom:1px solid #303541}
+.admin-picker-header h2{margin:0;font-size:15px}.admin-picker-header p{margin:5px 0 0;color:#858d9c;font-size:11px}
+.admin-picker-close{width:32px;height:32px;border:1px solid #3b414e;border-radius:7px;background:#222631;color:#dce0e9;font-size:22px;cursor:pointer}
+.admin-picker-location{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid #303541}
+.admin-picker-location button{padding:6px 9px;border:1px solid #45405e;border-radius:7px;background:#29243c;color:#c9bcff;font:inherit;font-size:11px;cursor:pointer}
+.admin-picker-location button:disabled{opacity:.35;cursor:not-allowed}
+.admin-picker-location code{min-width:0;overflow-wrap:anywhere;color:#b9a8ff;font-size:11px}
+.admin-picker-list{min-height:180px;overflow:auto;padding:8px 12px}
+.admin-picker-list>p{padding:18px;color:#929aaa;font-size:12px}
+.admin-picker-dir{width:100%;display:flex;align-items:center;gap:10px;padding:11px 9px;border:0;border-bottom:1px solid #292e39;background:transparent;color:#e3e6ee;text-align:left;font:inherit;font-size:12px;cursor:pointer}
+.admin-picker-dir:hover,.admin-picker-dir.selected{background:#29243c;color:#d5caff}
+.admin-picker-dir .folder-glyph{color:#b9a8ff;font-size:16px}
+.admin-picker-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 18px;border-top:1px solid #303541}
+.admin-picker-footer span{min-width:0;overflow-wrap:anywhere;color:#9da5b4;font-size:10px}
+.admin-picker-footer button:disabled{opacity:.4;cursor:not-allowed}
+@media(max-width:600px){.admin-picker-backdrop{padding:8px}.admin-picker-dialog{width:100%;max-height:92vh}.admin-picker-footer{align-items:stretch;flex-direction:column}.admin-picker-footer button{min-height:38px}}

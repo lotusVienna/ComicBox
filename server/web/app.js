@@ -130,6 +130,47 @@ $("admin-settings-reload").onclick=loadAdminSettings;
 $("admin-test-api").onclick=async()=>{const out=$("setting-api-result");out.textContent="检测中…";try{const result=await(await api("/api/health")).json();out.textContent=result.status==="ok"?`连接正常 · ${result.version||"API OK"}`:"服务返回异常状态";}catch(err){out.textContent=`连接失败：${err.message||err}`;}};
 $("admin-test-library").onclick=async()=>{const out=$("setting-library-result");out.textContent="检测中…";try{const cfg=await(await api("/api/admin/settings")).json();out.textContent=cfg.library_available?`目录可访问：${cfg.library_root}`:`目录不可访问：${cfg.library_root}`;}catch(err){out.textContent=`检测失败：${err.message||err}`;}};
 $("admin-test-db").onclick=async()=>{const out=$("setting-db-result");out.textContent="检测中…";try{const cfg=await(await api("/api/admin/settings")).json();out.textContent=cfg.database_exists?`数据库文件存在 · ${formatBytes(cfg.database_size)}`:"数据库文件尚未创建";}catch(err){out.textContent=`检测失败：${err.message||err}`;}};
+let adminPickerCurrent="",adminPickerSelected="";
+async function loadAdminPickerDirectory(path){
+ const list=$("admin-picker-list");list.innerHTML="<p>正在读取目录…</p>";
+ try{
+  const url="/api/admin/directories"+(path?"?path="+encodeURIComponent(path):"");
+  const data=await(await api(url)).json();
+  adminPickerCurrent=data.current;adminPickerSelected=data.current;
+  $("admin-picker-current").textContent=data.current;
+  $("admin-picker-selected").textContent="当前选择："+data.current;
+  $("admin-picker-up").disabled=!data.parent;
+  $("admin-picker-up").onclick=()=>{if(data.parent)loadAdminPickerDirectory(data.parent)};
+  $("admin-picker-confirm").disabled=false;
+  if(!data.directories.length){list.innerHTML="<p>此目录下没有可浏览的子目录。</p>";return;}
+  list.innerHTML="";
+  data.directories.forEach(item=>{
+   const button=document.createElement("button");button.type="button";button.className="admin-picker-dir";
+   button.innerHTML='<span class="folder-glyph">📁</span><span></span><span aria-hidden="true">›</span>';
+   button.children[1].textContent=item.name;
+   button.onclick=()=>loadAdminPickerDirectory(item.path);
+   list.appendChild(button);
+  });
+ }catch(err){
+  list.innerHTML="";const p=document.createElement("p");p.textContent="读取目录失败："+(err.message||err);list.appendChild(p);
+  $("admin-picker-confirm").disabled=true;
+ }
+}
+$("admin-browse-library-root").onclick=async()=>{
+ $("admin-directory-picker").hidden=false;
+ const initial=$("setting-library-input").value.trim()||$("setting-library-root").textContent||"/library";
+ await loadAdminPickerDirectory(initial);
+};
+$("admin-picker-close").onclick=()=>$("admin-directory-picker").hidden=true;
+$("admin-directory-picker").onclick=e=>{if(e.target.id==="admin-directory-picker")$("admin-directory-picker").hidden=true;};
+$("admin-picker-confirm").onclick=()=>{
+ if(!adminPickerSelected)return;
+ $("setting-library-input").value=adminPickerSelected;
+ $("admin-directory-picker").hidden=true;
+ $("admin-settings-message").textContent="已选择目录，请点击“应用路径”完成切换。";
+ $("admin-settings-message").className="admin-settings-message";
+};
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("admin-directory-picker").hidden)$("admin-directory-picker").hidden=true;});
 $("admin-save-library-root").onclick=async()=>{
  const input=$("setting-library-input"),button=$("admin-save-library-root"),path=input.value.trim();
  if(!path){$("admin-settings-message").textContent="请输入漫画库目录路径。";$("admin-settings-message").className="admin-settings-message error";return;}

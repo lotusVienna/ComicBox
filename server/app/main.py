@@ -11,6 +11,9 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from .config import settings
+
+# Original Docker-mounted library root; never widen this boundary after UI path changes.
+_CONFIGURED_LIBRARY_MOUNT_ROOT = settings.library_root.resolve()
 from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
 
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
@@ -215,7 +218,7 @@ def _load_runtime_config() -> None:
     config_path = _runtime_config_path()
     try:
         data = json.loads(config_path.read_text(encoding="utf-8"))
-        mount_root = Path(data.get("library_mount_root") or settings.library_root).resolve()
+        mount_root = Path(data.get("library_mount_root") or _CONFIGURED_LIBRARY_MOUNT_ROOT).resolve()
         selected_root = Path(data.get("library_root") or settings.library_root).resolve()
         selected_root.relative_to(mount_root)
         if selected_root.is_dir() and os.access(selected_root, os.R_OK | os.X_OK):
@@ -231,11 +234,45 @@ def _save_runtime_library_root(new_root: Path) -> None:
         current = json.loads(config_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         current = {}
-    mount_root = current.get("library_mount_root") or str(settings.library_root.resolve())
+    mount_root = current.get("library_mount_root") or str(_CONFIGURED_LIBRARY_MOUNT_ROOT)
     payload = {"library_mount_root": mount_root, "library_root": str(new_root)}
     temp_path = config_path.with_suffix(".json.tmp")
     temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     temp_path.replace(config_path)
+
+
+@app.get("/api/admin/directories")
+def admin_directories(path: str | None = Query(default=None, max_length=1024)):
+    """List readable child directories within the original Docker library mount."""
+    mount_root = _CONFIGURED_LIBRARY_MOUNT_ROOT
+    candidate = Path(path).expanduser() if path else settings.library_root
+    try:
+        candidate = candidate.resolve(strict=True)
+        candidate.relative_to(mount_root)
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="目录不存在，或超出已挂载漫画库范围")
+    if not candidate.is_dir() or not os.access(candidate, os.R_OK | os.X_OK):
+        raise HTTPException(status_code=400, detail="目录不可读取")
+    directories = []
+    try:
+        for child in candidate.iterdir():
+            try:
+                resolved = child.resolve(strict=True)
+                resolved.relative_to(mount_root)
+                if resolved.is_dir() and os.access(resolved, os.R_OK | os.X_OK):
+                    directories.append({"name": child.name, "path": str(resolved)})
+            except (OSError, ValueError):
+                continue
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail=f"无法读取目录：{exc}")
+    directories.sort(key=lambda item: item["name"].casefold())
+    parent = candidate.parent if candidate != mount_root else None
+    return {
+        "current": str(candidate),
+        "mount_root": str(mount_root),
+        "parent": str(parent) if parent else None,
+        "directories": directories,
+    }
 
 
 @app.post("/api/admin/library-root")
@@ -250,9 +287,9 @@ def update_library_root(payload: LibraryRootUpdate):
         raise HTTPException(status_code=400, detail="目录不存在或无法访问")
     try:
         config_data = json.loads(_runtime_config_path().read_text(encoding="utf-8"))
-        mount_root = Path(config_data.get("library_mount_root") or settings.library_root).resolve()
+        mount_root = Path(config_data.get("library_mount_root") or _CONFIGURED_LIBRARY_MOUNT_ROOT).resolve()
     except (OSError, json.JSONDecodeError, AttributeError):
-        mount_root = settings.library_root.resolve()
+        mount_root = _CONFIGURED_LIBRARY_MOUNT_ROOT
     try:
         candidate.relative_to(mount_root)
     except ValueError:

@@ -41,7 +41,7 @@ function renderCategoryNav(){
    const toggle=document.createElement("button");toggle.type="button";toggle.className="tree-toggle";toggle.textContent=has?(state.expanded.has(node.path)?"▾":"▸"):"";toggle.disabled=!has;toggle.setAttribute("aria-label",state.expanded.has(node.path)?"折叠目录":"展开目录");
    toggle.onclick=e=>{e.stopPropagation();if(state.expanded.has(node.path))state.expanded.delete(node.path);else state.expanded.add(node.path);renderCategoryNav()};
    const pick=document.createElement("button");pick.type="button";pick.className="tree-name";pick.textContent=node.name;pick.title=node.path||node.name;
-   pick.onclick=()=>{state.folder=node.path;state.view="all";if(["recent","reading"].includes($("sort").value))$("sort").value="title";let p=node.path;while(p){state.expanded.add(p);p=pathParent(p)}renderCategoryNav();renderLibrary();if(window.matchMedia("(max-width: 850px)").matches)setFolderDrawer(false)};
+   pick.onclick=()=>{state.folder=node.path;state.view="all";if(["recent","reading"].includes($("sort").value))$("sort").value="title";let p=node.path;while(p){state.expanded.add(p);p=pathParent(p)}renderCategoryNav();renderLibrary();show("library-view");setFolderDrawer(false)};
    row.append(toggle,pick);nav.append(row);
    if(state.expanded.has(node.path)){[...node.children.values()].sort((a,b)=>natural(a.name,b.name)).forEach(child=>add(child,depth+1))}
   }

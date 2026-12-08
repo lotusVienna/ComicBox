@@ -186,6 +186,7 @@
 
 /* Alpha 1.14: reliable global mobile folder drawer, paired search/sort and 2s reader controls */
 /* Alpha 1.17: shared directory drawer for desktop and mobile readers */
+/* Alpha 1.18: folder selection navigates from detail/reader to library view */
 .mobile-folder-drawer{display:block;position:fixed;z-index:71;left:0;top:60px;bottom:0;width:min(360px,86vw);max-height:calc(100dvh - 60px);overflow-y:auto;overscroll-behavior:contain;padding:18px 14px 28px;border:1px solid var(--line);border-left:0;border-radius:0 16px 16px 0;background:#171a21;box-shadow:18px 0 42px #0008;transform:translateX(-105%);visibility:hidden;pointer-events:none;transition:transform .22s ease,visibility .22s}
 .mobile-folder-drawer h2{font-size:15px;margin:0 0 14px;padding:0 7px;color:#dfe1e8}
 .mobile-folder-drawer .category-nav{display:flex;flex-direction:column;gap:2px;overflow:visible}

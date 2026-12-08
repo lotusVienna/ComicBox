@@ -29,7 +29,7 @@ function syncPageIndicator(value){$("page-indicator").textContent=value;$("deskt
 function syncReaderTitle(value){$("reader-title").textContent=value;$("desktop-reader-title").textContent=value}
 function syncFitLabel(){const label=state.fit?"原始比例":"适屏";$("fit-toggle").textContent=label;$("desktop-fit-toggle").textContent=label}
 function setStatus(ok,t){$("server-status").classList.toggle("ok",ok);$("server-status").lastChild.textContent=t}
-function show(v){["library-view","detail-view","reader-view"].forEach(id=>$(id).hidden=id!==v);document.body.classList.toggle("reader-active",v==="reader-view");document.body.classList.toggle("library-active",v==="library-view");window.scrollTo(0,0)}
+function show(v){["library-view","detail-view","reader-view","admin-view"].forEach(id=>$(id).hidden=id!==v);document.body.classList.toggle("reader-active",v==="reader-view");document.body.classList.toggle("library-active",v==="library-view");document.body.classList.toggle("admin-active",v==="admin-view");window.scrollTo(0,0)}
 function saveSnapshot(){try{localStorage.setItem(CACHE_KEY,JSON.stringify({saved:Date.now(),items:state.items}))}catch{}}
 function loadSnapshot(){try{const d=JSON.parse(localStorage.getItem(CACHE_KEY)||"null");if(d&&Array.isArray(d.items)){state.items=d.items;renderCategoryNav();renderLibrary();$("cache-status").textContent="已显示本地缓存 · 后台检查更新";setStatus(true,"已加载缓存");return true}}catch{}return false}
 function pathParent(p){const a=(p||"").split("/").filter(Boolean);a.pop();return a.join("/")}
@@ -100,6 +100,14 @@ function setFolderDrawer(open){
  else $("folder-menu").focus()
 }
 $("folder-menu").onclick=()=>setFolderDrawer(!document.body.classList.contains("drawer-open"));$("drawer-backdrop").onclick=()=>setFolderDrawer(false);document.addEventListener("keydown",e=>{if(e.key==="Escape"&&document.body.classList.contains("drawer-open"))setFolderDrawer(false)});
+
+// Admin UI preview: page navigation only; all displayed values are mock data.
+const adminTitles={dashboard:["仪表盘","漫画库与服务运行情况总览"],library:["漫画库管理","漫画资源位置与格式概览"],folders:["目录管理","查看漫画库目录结构"],scan:["扫描与索引","扫描任务与索引状态"],database:["数据库管理","数据库连接与存储信息"],system:["系统状态","服务运行环境与资源信息"],logs:["系统日志","查看服务事件与运行日志"],settings:["系统设置","ComicBox 基础配置" ]};
+function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];}
+function openAdmin(){["library-view","detail-view","reader-view","admin-view"].forEach(id=>$(id).hidden=id!=="admin-view");document.body.classList.remove("library-active","reader-active");document.body.classList.add("admin-active");window.scrollTo(0,0);showAdminPage("dashboard");}
+function closeAdmin(){document.body.classList.remove("admin-active");show("library-view");}
+$("admin-open").onclick=openAdmin;$("admin-back").onclick=closeAdmin;$("admin-nav").onclick=e=>{const b=e.target.closest("button[data-admin-page]");if(b)showAdminPage(b.dataset.adminPage)};document.querySelectorAll("[data-admin-jump]").forEach(b=>b.onclick=()=>showAdminPage(b.dataset.adminJump));
+
 // Alpha 1.23: initialize the visible library view state before loading cached or fresh data.
 show("library-view");
 loadLibrary();

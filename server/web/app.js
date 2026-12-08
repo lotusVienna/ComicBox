@@ -100,4 +100,6 @@ function setFolderDrawer(open){
  else $("folder-menu").focus()
 }
 $("folder-menu").onclick=()=>setFolderDrawer(!document.body.classList.contains("drawer-open"));$("drawer-backdrop").onclick=()=>setFolderDrawer(false);document.addEventListener("keydown",e=>{if(e.key==="Escape"&&document.body.classList.contains("drawer-open"))setFolderDrawer(false)});
+// Alpha 1.23: initialize the visible library view state before loading cached or fresh data.
+show("library-view");
 loadLibrary();

@@ -29,7 +29,7 @@ function syncPageIndicator(value){$("page-indicator").textContent=value;$("deskt
 function syncReaderTitle(value){$("reader-title").textContent=value;$("desktop-reader-title").textContent=value}
 function syncFitLabel(){const label=state.fit?"原始比例":"适屏";$("fit-toggle").textContent=label;$("desktop-fit-toggle").textContent=label}
 function setStatus(ok,t){$("server-status").classList.toggle("ok",ok);$("server-status").lastChild.textContent=t}
-function show(v){["library-view","detail-view","reader-view"].forEach(id=>$(id).hidden=id!==v);document.body.classList.toggle("reader-active",v==="reader-view");window.scrollTo(0,0)}
+function show(v){["library-view","detail-view","reader-view"].forEach(id=>$(id).hidden=id!==v);document.body.classList.toggle("reader-active",v==="reader-view");document.body.classList.toggle("library-active",v==="library-view");window.scrollTo(0,0)}
 function saveSnapshot(){try{localStorage.setItem(CACHE_KEY,JSON.stringify({saved:Date.now(),items:state.items}))}catch{}}
 function loadSnapshot(){try{const d=JSON.parse(localStorage.getItem(CACHE_KEY)||"null");if(d&&Array.isArray(d.items)){state.items=d.items;renderCategoryNav();renderLibrary();$("cache-status").textContent="已显示本地缓存 · 后台检查更新";setStatus(true,"已加载缓存");return true}}catch{}return false}
 function pathParent(p){const a=(p||"").split("/").filter(Boolean);a.pop();return a.join("/")}

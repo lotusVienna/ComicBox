@@ -252,3 +252,7 @@ body.drawer-open{overflow:hidden}
   html:fullscreen body.reader-active{background:#000}
   html:fullscreen body.reader-active .topbar{position:sticky;top:0}
 }
+
+
+/* Alpha 1.21: hide directory menu toggle when desktop library sidebar is already visible; keep it on detail/reader and all mobile layouts */
+@media(min-width:851px){body.library-active #folder-menu{display:none!important}}

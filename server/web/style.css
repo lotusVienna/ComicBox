@@ -271,3 +271,31 @@ body.drawer-open{overflow:hidden}
 @media(max-width:1050px){.admin-stat-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-page{grid-template-columns:205px minmax(0,1fr)}}
 @media(max-width:700px){.admin-open-button{height:32px;padding:0 8px;font-size:11px}.admin-open-icon{display:none}.admin-page{display:block;min-height:calc(100vh - 55px)}.admin-sidebar{position:static;height:auto;min-height:0;padding:12px;border-right:0;border-bottom:1px solid #292d38}.admin-sidebar-brand{padding:2px 6px 12px}.admin-sidebar-brand small,.admin-nav-label,.admin-sidebar-bottom{display:none}.admin-nav{display:flex;flex-direction:row;overflow-x:auto;gap:5px;padding-bottom:2px}.admin-nav button{height:35px;flex:none;padding:0 10px;font-size:11px;gap:6px}.admin-nav button span{font-size:13px}.admin-header{min-height:0;padding:17px 15px;align-items:flex-start}.admin-header h1{font-size:20px}.admin-header p{font-size:10px}.admin-header-actions{align-items:flex-end;flex-direction:column;gap:7px}.admin-demo-tag{font-size:9px;padding:5px 7px}.admin-back-button{font-size:10px;padding:7px 9px}.admin-content{padding:14px 12px 35px}.admin-stat-grid{gap:9px}.admin-stat-card{padding:13px}.admin-stat-card>strong{font-size:23px}.admin-stat-card>strong.stat-online{font-size:16px}.stat-foot{font-size:9px;flex-wrap:wrap}.admin-dashboard-grid{grid-template-columns:1fr;gap:10px;margin-top:10px}.admin-wide{grid-column:span 1}.admin-card{padding:15px}.admin-system-grid{grid-template-columns:1fr}.admin-log-list>div{grid-template-columns:65px 42px minmax(0,1fr);gap:7px;font-size:9px}.admin-setting-row{align-items:flex-start;flex-direction:column;gap:8px}.admin-setting-row code{text-align:left}.admin-info-list>div{font-size:10px}}
 .admin-page[hidden]{display:none!important}
+
+/* Admin settings follow-up: use the real CB brand mark and uniform header icon controls. */
+.admin-sidebar-brand .admin-brand-logo{width:37px;height:37px;flex:0 0 37px;object-fit:contain;border-radius:10px;display:block}
+.admin-brand-icon{display:none}
+.admin-open-button{width:42px;height:42px;min-width:42px;padding:0;justify-content:center;gap:0;border-color:var(--line);background:var(--panel);color:var(--text);border-radius:9px}
+.admin-open-button .admin-open-icon{display:block;font-size:19px;line-height:1;color:#b9a8ff}
+.admin-open-button:hover{background:#292d38;border-color:#554b76}
+.admin-settings-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 13px}
+.admin-settings-toolbar h2{margin:0;font-size:15px}
+.admin-settings-toolbar p{margin:5px 0 0;color:#7e8797;font-size:11px}
+.admin-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+.admin-settings-card{min-width:0}
+.admin-settings-card:last-child{grid-column:1/-1}
+.admin-settings-message{margin:0 0 15px;padding:10px 12px;border:1px solid #343947;border-radius:8px;background:#1a1d25;color:#aab2c1;font-size:11px}
+.admin-settings-message.success{border-color:#28533f;background:#17271f;color:#83d9a8}
+.admin-settings-message.error{border-color:#653a43;background:#2a1c20;color:#f0a1a8}
+.setting-value{display:flex;align-items:center;justify-content:flex-end;gap:9px;min-width:0}
+.setting-value code{max-width:min(36vw,420px)}
+.copy-setting,.admin-action-button{padding:7px 10px;border:1px solid #45405e;border-radius:7px;background:#29243c;color:#c9bcff;font:inherit;font-size:10px;white-space:nowrap;cursor:pointer}
+.copy-setting:hover,.admin-action-button:hover{background:#393153;border-color:#7666ad}
+.admin-check-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-bottom:1px solid #2a2e38}
+.admin-check-row:last-child{border-bottom:0}
+.admin-check-row b,.admin-check-row small{display:block}
+.admin-check-row b{font-size:12px}
+.admin-check-row small{margin-top:5px;color:#858d9c;font-size:10px;overflow-wrap:anywhere}
+.admin-settings-note{margin-top:15px;padding:15px 17px;border:1px solid #343947;border-radius:9px;background:#191c24;color:#c7ccd6;font-size:11px}
+.admin-settings-note p{margin:7px 0 0;color:#858d9c;line-height:1.7}
+@media(max-width:700px){.admin-open-button{width:42px;height:42px;min-width:42px;padding:0}.admin-settings-grid{grid-template-columns:1fr}.admin-settings-card:last-child{grid-column:auto}.setting-value{justify-content:flex-start;max-width:100%;flex-wrap:wrap}.setting-value code{max-width:calc(100vw - 120px)}.admin-settings-toolbar{align-items:flex-start}.admin-check-row{gap:8px}.admin-check-row small{max-width:58vw}}

@@ -103,10 +103,33 @@ $("folder-menu").onclick=()=>setFolderDrawer(!document.body.classList.contains("
 
 // Admin UI preview: page navigation only; all displayed values are mock data.
 const adminTitles={dashboard:["仪表盘","漫画库与服务运行情况总览"],library:["漫画库管理","漫画资源位置与格式概览"],folders:["目录管理","查看漫画库目录结构"],scan:["扫描与索引","扫描任务与索引状态"],database:["数据库管理","数据库连接与存储信息"],system:["系统状态","服务运行环境与资源信息"],logs:["系统日志","查看服务事件与运行日志"],settings:["系统设置","ComicBox 基础配置" ]};
-function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];}
+function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];if(page==="settings")loadAdminSettings();}
 function openAdmin(){["library-view","detail-view","reader-view","admin-view"].forEach(id=>$(id).hidden=id!=="admin-view");document.body.classList.remove("library-active","reader-active");document.body.classList.add("admin-active");window.scrollTo(0,0);showAdminPage("dashboard");}
 function closeAdmin(){document.body.classList.remove("admin-active");show("library-view");}
 $("admin-open").onclick=openAdmin;$("admin-back").onclick=closeAdmin;$("admin-nav").onclick=e=>{const b=e.target.closest("button[data-admin-page]");if(b)showAdminPage(b.dataset.adminPage)};document.querySelectorAll("[data-admin-jump]").forEach(b=>b.onclick=()=>showAdminPage(b.dataset.adminJump));
+
+async function loadAdminSettings(){
+ const message=$("admin-settings-message");message.textContent="正在读取服务器配置…";message.className="admin-settings-message";
+ try{
+  const cfg=await(await api("/api/admin/settings")).json();
+  $("setting-library-root").textContent=cfg.library_root||"—";
+  $("setting-database-path").textContent=cfg.database_path||"—";
+  $("setting-host").textContent=cfg.host||"—";
+  $("setting-port").textContent=String(cfg.port??"—");
+  $("setting-max-entries").textContent=Number(cfg.max_archive_entries||0).toLocaleString();
+  $("setting-library-status").textContent=cfg.library_available?"目录存在且可访问":"目录不存在或不可访问";
+  $("setting-db-status").textContent=cfg.database_exists?`文件存在 · ${formatBytes(cfg.database_size)}`:"数据库文件尚未创建";
+  $("setting-library-result").textContent=cfg.library_available?"目录可访问":"目录不可访问";
+  $("setting-db-result").textContent=cfg.database_exists?`文件可读取 · ${formatBytes(cfg.database_size)}`:"数据库文件尚未创建";
+  message.textContent="已读取当前服务器的实际运行配置。配置为只读显示。";message.className="admin-settings-message success";
+ }catch(err){message.textContent=`读取配置失败：${err.message||err}`;message.className="admin-settings-message error";}
+}
+function formatBytes(bytes){const n=Number(bytes)||0;if(n<1024)return `${n} B`;if(n<1048576)return `${(n/1024).toFixed(1)} KB`;if(n<1073741824)return `${(n/1048576).toFixed(1)} MB`;return `${(n/1073741824).toFixed(2)} GB`;}
+$("admin-settings-reload").onclick=loadAdminSettings;
+$("admin-test-api").onclick=async()=>{const out=$("setting-api-result");out.textContent="检测中…";try{const result=await(await api("/api/health")).json();out.textContent=result.status==="ok"?`连接正常 · ${result.version||"API OK"}`:"服务返回异常状态";}catch(err){out.textContent=`连接失败：${err.message||err}`;}};
+$("admin-test-library").onclick=async()=>{const out=$("setting-library-result");out.textContent="检测中…";try{const cfg=await(await api("/api/admin/settings")).json();out.textContent=cfg.library_available?`目录可访问：${cfg.library_root}`:`目录不可访问：${cfg.library_root}`;}catch(err){out.textContent=`检测失败：${err.message||err}`;}};
+$("admin-test-db").onclick=async()=>{const out=$("setting-db-result");out.textContent="检测中…";try{const cfg=await(await api("/api/admin/settings")).json();out.textContent=cfg.database_exists?`数据库文件存在 · ${formatBytes(cfg.database_size)}`:"数据库文件尚未创建";}catch(err){out.textContent=`检测失败：${err.message||err}`;}};
+document.querySelectorAll("[data-copy-setting]").forEach(button=>button.onclick=async()=>{const value=$(button.dataset.copySetting)?.textContent||"";if(!value||value==="—")return;try{await navigator.clipboard.writeText(value);button.textContent="已复制";setTimeout(()=>button.textContent="复制",1200);}catch{button.textContent="复制失败";setTimeout(()=>button.textContent="复制",1200);}});
 
 // Alpha 1.23: initialize the visible library view state before loading cached or fresh data.
 show("library-view");

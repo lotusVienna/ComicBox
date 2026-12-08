@@ -139,6 +139,34 @@ def _startup_library_cache() -> None:
     # Cached content is already available to /api/library before this scan ends.
     _start_library_refresh()
 
+@app.get("/api/admin/settings")
+def admin_settings():
+    """Return read-only runtime configuration for the local admin UI."""
+    library_root = settings.library_root
+    database_path = settings.database_path
+    try:
+        library_ok = library_root.is_dir()
+    except OSError:
+        library_ok = False
+    try:
+        database_exists = database_path.is_file()
+        database_size = database_path.stat().st_size if database_exists else 0
+    except OSError:
+        database_exists = False
+        database_size = 0
+    return {
+        "library_root": str(library_root),
+        "library_available": library_ok,
+        "database_path": str(database_path),
+        "database_exists": database_exists,
+        "database_size": database_size,
+        "host": settings.host,
+        "port": settings.port,
+        "max_archive_entries": settings.max_archive_entries,
+        "config_source": "environment",
+    }
+
+
 @app.get("/api/health")
 def health():
     try:

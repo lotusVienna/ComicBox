@@ -229,3 +229,26 @@ body.drawer-open{overflow:hidden}
 .refresh-button.is-refreshing .refresh-icon{animation:comicbox-refresh-spin .8s ease-in-out infinite;}
 @keyframes comicbox-refresh-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.refresh-button.is-refreshing .refresh-icon{animation:none}}
+
+
+/* Alpha 1.20: desktop-only unified reader toolbar; mobile reader layout remains unchanged */
+.desktop-reader-only{display:none!important}
+@media(min-width:851px){
+  body.reader-active .topbar{position:sticky;top:0;z-index:90;height:62px;min-height:62px;justify-content:flex-start;gap:12px;padding:0 16px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;background:rgba(21,23,29,.97);backdrop-filter:blur(14px);box-shadow:0 5px 20px #0005}
+  body.reader-active .topbar::-webkit-scrollbar{display:none}
+  body.reader-active .desktop-reader-only{display:flex!important}
+  body.reader-active .reader-title{flex:1 1 180px;min-width:90px;max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:700}
+  body.reader-active .reader-controls{flex:0 0 auto;align-items:center;gap:9px}
+  body.reader-active .reader-controls>span{min-width:58px;font-size:12px;color:var(--muted);text-align:center;white-space:nowrap}
+  body.reader-active .scroll-step-control{display:flex!important;gap:6px}
+  body.reader-active .scroll-step-control input{width:88px}
+  body.reader-active .reader-button{white-space:nowrap;min-height:36px;padding:7px 10px}
+  body.reader-active .top-actions{flex:0 0 auto;margin-left:0;gap:8px}
+  body.reader-active .global-back-button{margin-right:0}
+  body.reader-active .brand{gap:7px;font-size:17px}
+  body.reader-active .brand-mark{width:40px;height:40px;flex-basis:40px}
+  body.reader-active .reader-bar{display:none}
+  body.reader-active .reader-stage{padding-top:8px;scroll-margin-top:70px}
+  html:fullscreen body.reader-active{background:#000}
+  html:fullscreen body.reader-active .topbar{position:sticky;top:0}
+}

@@ -1,0 +1,9 @@
+# OPTIONAL: enable CBX metadata writes without changing the existing read-only browse mount.
+# Review and merge this service configuration only when you explicitly approve writable access.
+services:
+  comicbox-server:
+    environment:
+      COMICBOX_LIBRARY_WRITE_ROOT: /library-write
+    volumes:
+      - /mnt/MyCloudHome/Comics:/library:ro
+      - /mnt/MyCloudHome/Comics:/library-write:rw

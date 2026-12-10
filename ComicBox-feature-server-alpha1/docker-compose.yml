@@ -1,0 +1,55 @@
+services:
+  comicbox-server:
+    build:
+      context: ./server
+    image: lotusvienna/comicbox-server:dev
+    container_name: comicbox-server
+    restart: unless-stopped
+    ports:
+      - "8780:8780"
+    environment:
+      COMICBOX_LIBRARY_ROOT: /library
+      COMICBOX_DATABASE_PATH: /data/comicbox-server.sqlite3
+      COMICBOX_GALLERY_SERVICE_URL: http://gallerytocbx:8781
+      COMICBOX_GALLERY_OUTPUT_ROOT: /library/ComicBox-Imports
+    volumes:
+      # Read-only by design in alpha.1; do not change to rw yet.
+      - /mnt/MyCloudHome/Comics:/library:ro
+      - comicbox_data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    networks:
+      - comicbox
+
+  gallerytocbx:
+    build:
+      context: ./gallerytocbx
+    image: lotusvienna/gallerytocbx:comicbox-alpha1
+    container_name: gallerytocbx
+    restart: unless-stopped
+    environment:
+      DATA_DIR: /data
+      CONFIG_DIR: /config
+      PORT: "8781"
+    volumes:
+      # Only this dedicated import folder is writable by the downloader.
+      - /mnt/MyCloudHome/Comics/ComicBox-Imports:/data:rw
+      - gallerytocbx_config:/config
+    shm_size: "1gb"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - comicbox
+
+volumes:
+  gallerytocbx_config:
+  comicbox_data:
+
+networks:
+  comicbox:
+    driver: bridge

@@ -58,7 +58,7 @@ async function checkHealth(){try{await api("/api/health");setStatus(true,"服务
 function schedulePoll(){clearTimeout(state.pollTimer);state.pollTimer=setTimeout(loadFresh,1800)}
 async function loadFresh(){try{const d=await(await api("/api/library")).json();if(Array.isArray(d.items)){state.items=d.items;saveSnapshot();renderCategoryNav();renderLibrary()}$("cache-status").textContent=d.scanning?`已显示缓存 · 正在后台检查 NAS（${d.count} 部）`:`索引已更新 · ${d.count} 部漫画`;setStatus(true,"服务器已连接");if(d.scanning)schedulePoll()}catch(e){$("cache-status").textContent="离线模式 · 显示本地缓存";setStatus(false,"服务器暂不可用");if(!state.items.length){$("message").hidden=false;$("message").textContent=`读取失败：${e.message}`}}}
 async function loadLibrary(){const hadCache=loadSnapshot();if(!hadCache){$("cache-status").textContent="首次建立索引…";setStatus(false,"正在建立索引")}checkHealth();await loadFresh()}
-async function openComic(item,direct=false){try{const d=await(await api(`/api/comics/${encPath(item.id)}`)).json();state.comic={...d,...item};if(direct){startReading();return}$("detail-title").textContent=d.title||item.title;$("detail-meta").replaceChildren();[d.format||item.format,`${d.page_count||item.page_count} 页`,item.folder||"漫画"].forEach(t=>{const s=document.createElement("span");s.textContent=t;$("detail-meta").append(s)});$("detail-description").textContent=d.metadata?.summary||d.metadata?.series||item.folder||"";$("detail-cover").replaceChildren();const im=document.createElement("img");im.className="detail-cover-image";im.src=`/api/comics/${encPath(item.id)}/pages/1`;$("detail-cover").append(im);show("detail-view")}catch(e){alert(`无法打开漫画：${e.message}`)}}
+async function openComic(item,direct=false){try{const d=await(await api(`/api/comics/${encPath(item.id)}`)).json();state.comic={...d,...item};if(direct){startReading();return}$("detail-title").textContent=d.title||item.title;$("detail-edit-metadata").hidden=String(d.format||item.format).toUpperCase()!=="CBX";$("detail-meta").replaceChildren();[d.format||item.format,`${d.page_count||item.page_count} 页`,item.folder||"漫画"].forEach(t=>{const s=document.createElement("span");s.textContent=t;$("detail-meta").append(s)});$("detail-description").textContent=d.metadata?.summary||d.metadata?.series||item.folder||"";$("detail-cover").replaceChildren();const im=document.createElement("img");im.className="detail-cover-image";im.src=`/api/comics/${encPath(item.id)}/pages/1`;$("detail-cover").append(im);show("detail-view")}catch(e){alert(`无法打开漫画：${e.message}`)}}
 function pageUrl(n){return `/api/comics/${encPath(state.comic.id)}/pages/${n}`}
 function saveProgress(){if(!state.comic)return;clearTimeout(state.saveTimer);state.saveTimer=setTimeout(()=>fetch(`/api/comics/${encPath(state.comic.id)}/progress`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({page:state.page})}).then(()=>{const x=state.items.find(i=>i.id===state.comic.id);if(x){x.last_page=state.page;x.progress_updated=Date.now()/1000;saveSnapshot()}}).catch(()=>{}),350)}
 function preload(n){if(!state.comic||n<1||n>state.comic.page_count)return;const im=new Image();im.src=pageUrl(n)}
@@ -103,6 +103,8 @@ $("folder-menu").onclick=()=>setFolderDrawer(!document.body.classList.contains("
 
 // Functional local library management, backed by the existing ComicBox library API.
 let adminLibraryItems=[],adminLibraryVisible=30,adminLibraryScanning=false;
+const adminSelectedComicIds=new Set();
+let metadataEditorMode="single",metadataEditorIds=[];
 function adminLibraryFiltered(){
  const q=$("admin-library-search").value.trim().toLocaleLowerCase();
  const format=$("admin-library-format").value,sort=$("admin-library-sort").value;
@@ -120,10 +122,11 @@ function renderAdminLibrary(){
  const items=adminLibraryFiltered(),tbody=$("admin-library-rows"),shown=items.slice(0,adminLibraryVisible);
  tbody.replaceChildren();
  if(!shown.length){
-  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=6;td.textContent="没有符合条件的漫画。";tr.append(td);tbody.append(tr);
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=7;td.textContent="没有符合条件的漫画。";tr.append(td);tbody.append(tr);
  }
  shown.forEach(item=>{
   const tr=document.createElement("tr");
+  const selectCell=document.createElement("td"),check=document.createElement("input");check.type="checkbox";check.className="admin-library-row-select";check.dataset.comicId=item.id;check.checked=adminSelectedComicIds.has(item.id);check.disabled=String(item.format).toUpperCase()!=="CBX";check.title=check.disabled?"批量编辑目前仅支持 CBX":"选择此 CBX";selectCell.append(check);
   const title=document.createElement("td"),strong=document.createElement("strong"),filename=document.createElement("small");
   strong.textContent=item.title||item.filename;filename.textContent=item.filename||"";title.append(strong,filename);
   const fmt=document.createElement("td"),pill=document.createElement("span");pill.className="admin-format-pill "+String(item.format||"").toLowerCase();pill.textContent=item.format||"未知";fmt.append(pill);
@@ -132,12 +135,96 @@ function renderAdminLibrary(){
   const progress=document.createElement("td");progress.textContent=item.last_page?`读至 ${item.last_page} / ${item.page_count||"?"}`:"未开始";
   const action=document.createElement("td"),button=document.createElement("button");button.type="button";button.className="admin-quiet-button";button.textContent="查看";
   button.dataset.adminComicId=item.id;action.append(button);
-  tr.append(title,fmt,pages,folder,progress,action);tbody.append(tr);
+  if(String(item.format).toUpperCase()==="CBX"){const edit=document.createElement("button");edit.type="button";edit.className="admin-quiet-button";edit.textContent="编辑信息";edit.dataset.editComicId=item.id;action.append(edit)}
+  tr.append(selectCell,title,fmt,pages,folder,progress,action);tbody.append(tr);
  });
  $("admin-library-empty").hidden=items.length>0;
  $("admin-library-result-count").textContent=`显示 ${shown.length} / ${items.length} 本（索引共 ${adminLibraryItems.length} 本）`;
  $("admin-library-load-more").hidden=shown.length>=items.length;
+ updateAdminSelectionUI();
 }
+const META_FIELDS=[
+ ["title","漫画标题","text"],["custom_name","自定义名称","text"],["series","系列","text"],["writer","作者","text"],["number","作品编号","text"],
+ ["summary","简介","textarea"],["source","来源","text"],["date","日期","date"],["language_iso","语言代码","text"],
+ ["age_rating","年龄评级","text"],["black_and_white","黑白漫画","boolean"],["reading_direction","阅读方向","direction"],
+ ["characters","角色","list"],["genres","类型","list"],["tags","标签","list"],["web","原始网页","url"]
+];
+function openMetadataEditor(ids,mode="single"){
+ const unique=[...new Set(ids)].filter(Boolean);if(!unique.length)return;
+ metadataEditorMode=mode;metadataEditorIds=unique;
+ const items=unique.map(id=>adminLibraryItems.find(x=>x.id===id)).filter(Boolean);
+ if(!items.length)return;
+ if(items.some(x=>String(x.format).toUpperCase()!=="CBX")){alert("当前仅支持编辑 CBX 文件。");return}
+ const single=mode==="single";const item=items[0],meta=item.metadata||{};
+ $("metadata-editor-title").textContent=single?"编辑漫画信息":"批量编辑漫画信息";
+ $("metadata-editor-subtitle").textContent=single?"仅更新 CBX manifest.json，保留图片、页面索引和漫画身份。":"只修改勾选启用的字段；未启用字段对所有漫画保持原样。";
+ $("metadata-editor-target").textContent=single?(item.title||item.filename):`已选择 ${unique.length} 本 CBX 漫画`;
+ const host=$("metadata-editor-fields");host.replaceChildren();
+ META_FIELDS.forEach(([key,label,type])=>{
+  const row=document.createElement("div");row.className="metadata-editor-field";
+  const head=document.createElement("div");head.className="metadata-editor-field-head";
+  const name=document.createElement("label");name.textContent=label;name.htmlFor=`metadata-field-${key}`;
+  const apply=document.createElement("label");apply.className="metadata-field-apply";
+  const enabled=document.createElement("input");enabled.type="checkbox";enabled.className="metadata-field-enabled";enabled.dataset.field=key;enabled.checked=single;enabled.hidden=single;
+  if(!single){apply.append(enabled,document.createTextNode(" 修改此字段"));if(type==="list"){const operation=document.createElement("select");operation.className="metadata-list-operation";operation.dataset.operationField=key;[["add","添加"],["remove","移除"],["replace","替换全部"]].forEach(([v,t])=>{const option=document.createElement("option");option.value=v;option.textContent=t;operation.append(option)});apply.append(operation)}head.append(name,apply)}else head.append(name);
+  let control;
+  if(type==="textarea"){control=document.createElement("textarea");control.rows=3}
+  else if(type==="boolean"){control=document.createElement("select");[["","未指定"],["true","是"],["false","否"]].forEach(([v,t])=>{const o=document.createElement("option");o.value=v;o.textContent=t;control.append(o)})}
+  else if(type==="direction"){control=document.createElement("select");[["rtl","从右向左（RTL）"],["ltr","从左向右（LTR）"]].forEach(([v,t])=>{const o=document.createElement("option");o.value=v;o.textContent=t;control.append(o)})}
+  else if(type==="list"){control=document.createElement("textarea");control.rows=2;control.placeholder="每行一个项目"}
+  else{control=document.createElement("input");control.type=type}
+  control.id=`metadata-field-${key}`;control.dataset.field=key;control.className="metadata-field-value";
+  if(single){const value=meta[key];control.value=type==="list"?(Array.isArray(value)?value.join("\n"):""):type==="boolean"?(value===true?"true":value===false?"false":""):value??(key==="reading_direction"?"rtl":"")}
+  else{control.disabled=true;enabled.onchange=()=>{control.disabled=!enabled.checked};}
+  if(type==="boolean"&&!single)control.value="";
+  row.append(head,control);host.append(row);
+ });
+ $("metadata-editor-message").hidden=true;$("metadata-editor-message").textContent="";$("metadata-editor-save").onclick=saveMetadataEditor;$("metadata-editor-save").disabled=false;$("metadata-editor-save").textContent="保存修改";
+ $("admin-metadata-editor").hidden=false;document.body.classList.add("admin-dialog-open");
+}
+function closeMetadataEditor(){ $("admin-metadata-editor").hidden=true;document.body.classList.remove("admin-dialog-open"); }
+function collectMetadataChanges(){
+ const changes={};
+ for(const [key,,type] of META_FIELDS){
+  const input=$("metadata-field-"+key);if(!input)continue;
+  if(metadataEditorMode==="batch"&&!$("metadata-editor-fields").querySelector(`.metadata-field-enabled[data-field="${key}"]`)?.checked)continue;
+  let value=input.value;
+  if(type==="list")value=value.split(/\r?\n|,/).map(x=>x.trim()).filter(Boolean);
+  else if(type==="boolean")value=value===""?null:value==="true";
+  changes[key]=value;
+ }
+ return changes;
+}
+async function saveMetadataEditor(){
+ const changes=collectMetadataChanges();if(!Object.keys(changes).length){const m=$("metadata-editor-message");m.hidden=false;m.className="admin-settings-message error";m.textContent="请至少启用一个需要修改的字段。";return}
+ const button=$("metadata-editor-save"),message=$("metadata-editor-message");button.disabled=true;button.textContent="正在保存…";message.hidden=true;
+ try{
+  if(metadataEditorMode==="single"){
+   await api(`/api/comics/${encPath(metadataEditorIds[0])}/metadata`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({changes})});
+   message.textContent="保存成功。原始 CBX 已备份。";
+  }else{
+   const list_operations={};$("metadata-editor-fields").querySelectorAll(".metadata-list-operation").forEach(select=>{if(changes[select.dataset.operationField])list_operations[select.dataset.operationField]=select.value});
+   const response=await api("/api/comics/metadata/batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({comic_ids:metadataEditorIds,changes,list_operations})});
+   const result=await response.json();
+   const failed=(result.results||[]).filter(x=>!x.ok);
+   message.textContent=`批量保存完成：成功 ${result.succeeded} 本，失败 ${result.failed} 本。`+(failed.length?" 失败项目："+failed.map(x=>`${x.id}（${x.error}）`).join("；"):"");
+   if(failed.length){message.hidden=false;message.className="admin-settings-message error";button.disabled=false;button.textContent="关闭窗口";button.onclick=closeMetadataEditor;await loadAdminLibrary();return}
+  }
+  message.hidden=false;message.className="admin-settings-message success";button.textContent="完成";button.onclick=async()=>{button.onclick=null;closeMetadataEditor();await loadAdminLibrary()};
+  await loadAdminLibrary();
+ }catch(err){message.hidden=false;message.className="admin-settings-message error";message.textContent=`保存失败：${err.message}`;button.disabled=false;button.textContent="重试"}
+}
+$("admin-library-rows").addEventListener("change",e=>{const box=e.target.closest(".admin-library-row-select");if(!box)return;if(box.checked){if(adminSelectedComicIds.size>=100){box.checked=false;alert("一次最多批量编辑 100 本 CBX，请分批操作。");return}adminSelectedComicIds.add(box.dataset.comicId)}else adminSelectedComicIds.delete(box.dataset.comicId);updateAdminSelectionUI()});
+
+function updateAdminSelectionUI(){const count=adminSelectedComicIds.size;$("admin-library-selected-count").textContent=`已选择 ${count} 本`;$("admin-library-bulk-edit").disabled=count===0;const visible=adminLibraryFiltered().slice(0,adminLibraryVisible).filter(x=>String(x.format).toUpperCase()==="CBX");const selected=visible.filter(x=>adminSelectedComicIds.has(x.id)).length;const all=visible.length>0&&selected===visible.length;const check=$("admin-library-select-page");check.checked=all;check.indeterminate=selected>0&&!all;}
+$("admin-library-select-page").onchange=e=>{const visible=adminLibraryFiltered().slice(0,adminLibraryVisible).filter(x=>String(x.format).toUpperCase()==="CBX");visible.forEach(x=>{if(e.target.checked&&adminSelectedComicIds.size<100)adminSelectedComicIds.add(x.id);else if(!e.target.checked)adminSelectedComicIds.delete(x.id)});if(e.target.checked&&adminSelectedComicIds.size>=100)alert("批量编辑最多选择 100 本 CBX，已达到上限。");renderAdminLibrary();updateAdminSelectionUI()};
+$("admin-library-clear-selection").onclick=()=>{adminSelectedComicIds.clear();renderAdminLibrary();updateAdminSelectionUI()};
+$("admin-library-bulk-edit").onclick=()=>openMetadataEditor([...adminSelectedComicIds],"batch");
+$("detail-edit-metadata").onclick=()=>{if(state.comic?.id)openMetadataEditor([state.comic.id])};
+["metadata-editor-close","metadata-editor-cancel"].forEach(id=>$(id).onclick=closeMetadataEditor);
+$("metadata-editor-save").onclick=saveMetadataEditor;
+$("admin-metadata-editor").addEventListener("click",e=>{if(e.target.id==="admin-metadata-editor")closeMetadataEditor()});
+
 function updateAdminLibraryStats(items){
  const total=items.length,pages=items.reduce((sum,x)=>sum+(Number(x.page_count)||0),0);
  const cbx=items.filter(x=>String(x.format).toUpperCase()==="CBX").length,cbz=items.filter(x=>String(x.format).toUpperCase()==="CBZ").length;
@@ -193,6 +280,8 @@ $("admin-library-refresh").onclick=async()=>{
  finally{button.disabled=false;button.textContent="↻ 重新扫描";}
 };
 $("admin-library-rows").onclick=async e=>{
+ const edit=e.target.closest("button[data-edit-comic-id]");
+ if(edit){openMetadataEditor([edit.dataset.editComicId]);return;}
  const button=e.target.closest("button[data-admin-comic-id]");if(!button)return;
  const item=adminLibraryItems.find(x=>x.id===button.dataset.adminComicId);if(!item)return;
  $("admin-view").hidden=true;document.body.classList.remove("admin-active");

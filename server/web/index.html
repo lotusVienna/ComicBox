@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111318"><title>ComicBox</title><link rel="stylesheet" href="/style.css?v=admin-library-functional-v1"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111318"><title>ComicBox</title><link rel="stylesheet" href="/style.css?v=admin-library-metadata-editor-v2"></head>
 <body>
 <header class="topbar"><button id="global-back" class="global-back-button" type="button" aria-label="返回">返回</button><a class="brand" href="/"><img class="brand-mark" src="/comicbox-logo.png?v=alpha1.13" alt="ComicBox logo"><span>ComicBox</span></a><strong id="desktop-reader-title" class="reader-title desktop-reader-only"></strong><div class="reader-controls desktop-reader-only"><span id="desktop-page-indicator">1 / 1</span><label class="scroll-step-control" title="电脑端每次上下滚动的屏幕比例"><span>滚动</span><input id="desktop-scroll-step" type="range" min="30" max="100" step="1" value="72"><output id="desktop-scroll-step-value">72%</output></label><button id="desktop-fit-toggle" class="reader-button" type="button">适屏</button><button id="desktop-fullscreen" class="reader-button" type="button">全屏</button></div><div class="top-actions"><span id="server-status" class="status"><i></i>读取本地缓存</span><button id="admin-open" class="admin-open-button icon-button header-action-button" type="button" title="后台管理" aria-label="后台管理"><span class="admin-open-icon" aria-hidden="true">▦</span></button><button id="refresh" class="icon-button header-action-button refresh-button" type="button" title="刷新漫画库" aria-label="刷新漫画库"><svg class="refresh-icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path class="refresh-ring" d="M38 19A15 15 0 1 0 39 27"/><path class="refresh-arrow" d="M30 10L39 19L27 20"/></svg></button><button id="folder-menu" class="icon-button header-action-button folder-menu-button" title="打开漫画目录" aria-label="打开漫画目录" aria-expanded="false">☰</button></div></header><div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
 <aside id="mobile-folder-drawer" class="mobile-folder-drawer" aria-label="漫画目录" aria-hidden="true">
@@ -67,7 +67,7 @@
               <select id="admin-library-sort"><option value="title">标题排序</option><option value="pages-desc">页数：从多到少</option><option value="pages-asc">页数：从少到多</option><option value="recent">最近修改</option></select>
             </div>
             <div class="admin-table-wrap">
-              <table class="admin-table admin-library-table"><thead><tr><th>漫画标题</th><th>格式</th><th>页数</th><th>所在目录</th><th>阅读进度</th><th>操作</th></tr></thead><tbody id="admin-library-rows"><tr><td colspan="6">正在读取索引…</td></tr></tbody></table>
+              <div class="admin-library-bulkbar"><label><input id="admin-library-select-page" type="checkbox"> 选择当前显示</label><span id="admin-library-selected-count">已选择 0 本</span><button id="admin-library-bulk-edit" class="admin-action-button" type="button" disabled>批量编辑信息</button><button id="admin-library-clear-selection" class="admin-quiet-button" type="button">清空选择</button></div><table class="admin-table admin-library-table"><thead><tr><th>选择</th><th>漫画标题</th><th>格式</th><th>页数</th><th>所在目录</th><th>阅读进度</th><th>操作</th></tr></thead><tbody id="admin-library-rows"><tr><td colspan="7">正在读取索引…</td></tr></tbody></table>
             </div>
             <div id="admin-library-empty" class="admin-library-empty" hidden>没有找到符合条件的漫画。</div>
             <div class="admin-library-table-footer"><span id="admin-library-result-count">—</span><button id="admin-library-load-more" class="admin-quiet-button" type="button" hidden>加载更多</button></div>
@@ -150,8 +150,16 @@
     </div>
   </section>
 </main>
-<main id="detail-view" class="page" hidden><section class="detail-layout"><div class="detail-cover" id="detail-cover">COMIC</div><div class="detail-info"><p class="eyebrow">COMIC DETAILS</p><h1 id="detail-title"></h1><div id="detail-meta" class="meta-row"></div><p id="detail-description" class="description"></p><button id="start-reading" class="primary-button">继续阅读 <span>→</span></button></div></section></main>
+<main id="detail-view" class="page" hidden><section class="detail-layout"><div class="detail-cover" id="detail-cover">COMIC</div><div class="detail-info"><p class="eyebrow">COMIC DETAILS</p><h1 id="detail-title"></h1><div id="detail-meta" class="meta-row"></div><p id="detail-description" class="description"></p><div class="detail-actions"><button id="start-reading" class="primary-button">继续阅读 <span>→</span></button><button id="detail-edit-metadata" class="admin-action-button" type="button">编辑漫画信息</button></div></div></section></main>
 <main id="reader-view" class="reader" hidden><header class="reader-bar"><strong id="reader-title"></strong><div class="reader-controls"><span id="page-indicator">1 / 1</span><label class="scroll-step-control" title="电脑端每次上下滚动的屏幕比例"><span>滚动</span><input id="scroll-step" type="range" min="30" max="100" step="1" value="72"><output id="scroll-step-value">72%</output></label><button id="fit-toggle" class="reader-button" type="button">适屏</button><button id="fullscreen" class="reader-button" type="button">全屏</button></div></header><section id="reader-stage" class="reader-stage"><div id="reader-loading">正在加载页面…</div></section><nav id="comic-edge-nav" class="comic-edge-nav" aria-label="切换漫画" hidden><button id="previous-comic" class="edge-nav-button" type="button">‹ 上一本</button><button id="next-comic" class="edge-nav-button" type="button">下一本 ›</button></nav></main>
+<div id="admin-metadata-editor" class="admin-picker-backdrop" hidden>
+  <section class="admin-picker-dialog admin-metadata-dialog" role="dialog" aria-modal="true" aria-labelledby="metadata-editor-title">
+    <header class="admin-picker-header"><div><h2 id="metadata-editor-title">编辑漫画信息</h2><p id="metadata-editor-subtitle">仅修改 CBX manifest.json，不改动漫画图片和页面索引</p></div><button id="metadata-editor-close" class="admin-picker-close" type="button" aria-label="关闭">×</button></header>
+    <div id="metadata-editor-fields" class="metadata-editor-fields"></div>
+    <div id="metadata-editor-message" class="admin-settings-message" role="status" hidden></div>
+    <footer class="admin-picker-footer"><span id="metadata-editor-target">—</span><div><button id="metadata-editor-cancel" class="admin-quiet-button" type="button">取消</button> <button id="metadata-editor-save" class="admin-action-button" type="button">保存修改</button></div></footer>
+  </section>
+</div>
 <div id="admin-directory-picker" class="admin-picker-backdrop" hidden>
   <section class="admin-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="admin-picker-title">
     <header class="admin-picker-header"><div><h2 id="admin-picker-title">选择漫画库目录</h2><p>只能浏览 Docker 已挂载的漫画库目录</p></div><button id="admin-picker-close" class="admin-picker-close" type="button" aria-label="关闭">×</button></header>
@@ -160,4 +168,4 @@
     <footer class="admin-picker-footer"><span id="admin-picker-selected">尚未选择目录</span><button id="admin-picker-confirm" class="admin-action-button" type="button" disabled>选择此目录</button></footer>
   </section>
 </div>
-<script src="/app.js?v=admin-library-functional-v1" defer></script></body></html>
+<script src="/app.js?v=admin-library-metadata-editor-v2" defer></script></body></html>

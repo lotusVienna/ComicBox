@@ -15,6 +15,7 @@ from .config import settings
 # Original Docker-mounted library root; never widen this boundary after UI path changes.
 _CONFIGURED_LIBRARY_MOUNT_ROOT = settings.library_root.resolve()
 from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
+from .cbx_metadata import update_cbx_manifest, sanitize_changes
 
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
               description="Read-only ComicBox library API")
@@ -345,6 +346,102 @@ def save_progress(comic_id: str, payload: ProgressUpdate):
         pass
     return {"ok": True, "page": payload.page}
 
+
+
+class MetadataEdit(BaseModel):
+    changes: dict
+
+class BatchMetadataEdit(BaseModel):
+    comic_ids: list[str] = Field(min_length=1, max_length=100)
+    changes: dict
+    list_operations: dict = Field(default_factory=dict)
+
+def _resolve_cbx_path(comic_id: str) -> tuple[Path, Path, Path]:
+    root = settings.library_root.resolve()
+    if not comic_id or "\\" in comic_id:
+        raise HTTPException(status_code=400, detail="无效的漫画路径")
+    relative = Path(comic_id)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise HTTPException(status_code=400, detail="无效的漫画路径")
+    read_candidate = (root / relative).resolve()
+    try:
+        read_candidate.relative_to(root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="漫画不存在")
+    if not read_candidate.is_file() or read_candidate.suffix.lower() != ".cbx":
+        raise HTTPException(status_code=400, detail="信息编辑目前只支持 CBX 文件")
+    if settings.library_write_root is None:
+        raise HTTPException(status_code=503, detail="漫画库当前为只读模式。请配置独立的 COMICBOX_LIBRARY_WRITE_ROOT 写入挂载后再编辑。")
+    write_root = settings.library_write_root.resolve()
+    write_candidate = (write_root / relative).resolve()
+    try:
+        write_candidate.relative_to(write_root)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="写入路径超出允许的漫画库范围")
+    if not write_candidate.is_file() or not read_candidate.samefile(write_candidate):
+        raise HTTPException(status_code=409, detail="读写挂载未指向同一个漫画文件，已拒绝修改")
+    return root, read_candidate, write_candidate
+
+def _sync_library_cache(candidate: Path, root: Path, manifest: dict) -> None:
+    _ensure_library_tables(settings.database_path)
+    rel = candidate.relative_to(root).as_posix()
+    item = inspect_archive(candidate, settings.max_archive_entries, settings.database_path)
+    item["id"] = rel
+    item["_absolute_path"] = str(candidate)
+    classify_comic(item, rel)
+    item.pop("_absolute_path", None)
+    with sqlite3.connect(str(settings.database_path), timeout=10) as db:
+        progress = db.execute("SELECT page,updated_at FROM reading_progress WHERE path=?", (str(candidate),)).fetchone()
+        item["last_page"] = int(progress[0]) if progress else 0
+        item["progress_updated"] = float(progress[1]) if progress else 0
+        st = candidate.stat()
+        item["modified_at"] = st.st_mtime
+        db.execute("INSERT OR REPLACE INTO library_cache(comic_path,payload,file_mtime,file_size,updated_at) VALUES(?,?,?,?,?)",
+                   (rel, json.dumps(item, ensure_ascii=False), st.st_mtime, st.st_size, time.time()))
+
+@app.patch("/api/comics/{comic_id:path}/metadata")
+def edit_comic_metadata(comic_id: str, payload: MetadataEdit):
+    root, read_candidate, write_candidate = _resolve_cbx_path(comic_id)
+    try:
+        manifest, backup = update_cbx_manifest(write_candidate, payload.changes, settings.database_path.parent / "cbx-backups", settings.max_archive_entries)
+        _sync_library_cache(read_candidate, root, manifest)
+        return {"ok": True, "comic_id": manifest.get("comic_id"), "metadata": manifest, "backup": Path(backup).name}
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=500, detail=f"CBX 保存失败：{exc}") from exc
+
+@app.post("/api/comics/metadata/batch")
+def batch_edit_comic_metadata(payload: BatchMetadataEdit):
+    try:
+        changes = sanitize_changes(payload.changes)
+        if set(payload.list_operations) - {"characters", "genres", "tags"} or any(v not in {"add", "remove", "replace"} for v in payload.list_operations.values()):
+            raise ValueError("批量标签操作只支持 add、remove 或 replace")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    results=[]
+    for comic_id in dict.fromkeys(payload.comic_ids):
+        try:
+            root, read_candidate, write_candidate = _resolve_cbx_path(comic_id)
+            per_comic_changes = dict(changes)
+            if payload.list_operations:
+                with zipfile.ZipFile(read_candidate, "r") as archive:
+                    current_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                for field, operation in payload.list_operations.items():
+                    if field not in changes: continue
+                    incoming = changes[field]
+                    existing = current_manifest.get(field, [])
+                    existing = existing if isinstance(existing, list) else []
+                    if operation == "add": per_comic_changes[field] = list(dict.fromkeys(existing + incoming))
+                    elif operation == "remove": per_comic_changes[field] = [value for value in existing if value not in set(incoming)]
+            manifest, backup = update_cbx_manifest(write_candidate, per_comic_changes, settings.database_path.parent / "cbx-backups", settings.max_archive_entries)
+            _sync_library_cache(read_candidate, root, manifest)
+            results.append({"id": comic_id, "ok": True, "backup": Path(backup).name})
+        except Exception as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            results.append({"id": comic_id, "ok": False, "error": detail})
+    succeeded=sum(1 for result in results if result["ok"])
+    return {"ok": succeeded == len(results), "total": len(results), "succeeded": succeeded, "failed": len(results)-succeeded, "results": results}
 
 
 @app.get("/api/folders/{folder:path}/cover")

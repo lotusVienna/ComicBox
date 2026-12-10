@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111318"><title>ComicBox</title><link rel="stylesheet" href="/style.css?v=admin-typography-v1"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111318"><title>ComicBox</title><link rel="stylesheet" href="/style.css?v=admin-library-functional-v1"></head>
 <body>
 <header class="topbar"><button id="global-back" class="global-back-button" type="button" aria-label="返回">返回</button><a class="brand" href="/"><img class="brand-mark" src="/comicbox-logo.png?v=alpha1.13" alt="ComicBox logo"><span>ComicBox</span></a><strong id="desktop-reader-title" class="reader-title desktop-reader-only"></strong><div class="reader-controls desktop-reader-only"><span id="desktop-page-indicator">1 / 1</span><label class="scroll-step-control" title="电脑端每次上下滚动的屏幕比例"><span>滚动</span><input id="desktop-scroll-step" type="range" min="30" max="100" step="1" value="72"><output id="desktop-scroll-step-value">72%</output></label><button id="desktop-fit-toggle" class="reader-button" type="button">适屏</button><button id="desktop-fullscreen" class="reader-button" type="button">全屏</button></div><div class="top-actions"><span id="server-status" class="status"><i></i>读取本地缓存</span><button id="admin-open" class="admin-open-button icon-button header-action-button" type="button" title="后台管理" aria-label="后台管理"><span class="admin-open-icon" aria-hidden="true">▦</span></button><button id="refresh" class="icon-button header-action-button refresh-button" type="button" title="刷新漫画库" aria-label="刷新漫画库"><svg class="refresh-icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path class="refresh-ring" d="M38 19A15 15 0 1 0 39 27"/><path class="refresh-arrow" d="M30 10L39 19L27 20"/></svg></button><button id="folder-menu" class="icon-button header-action-button folder-menu-button" title="打开漫画目录" aria-label="打开漫画目录" aria-expanded="false">☰</button></div></header><div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
 <aside id="mobile-folder-drawer" class="mobile-folder-drawer" aria-label="漫画目录" aria-hidden="true">
@@ -49,11 +49,33 @@
           <button class="admin-library-tab" data-library-tab="online" type="button"><span>⇩</span> 在线画廊导入 <em>新功能预览</em></button>
         </div>
         <div class="admin-library-subpanel active" data-library-panel="local">
-          <div class="admin-card">
-            <div class="admin-card-heading"><div><h2>漫画库概况</h2><p>管理已配置的漫画资源位置</p></div><span class="admin-status-pill">● 已连接</span></div>
-            <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>资源名称</th><th>路径</th><th>漫画数量</th><th>状态</th></tr></thead><tbody><tr><td>主漫画库</td><td>/library</td><td>1,286</td><td><span class="table-good">● 正常</span></td></tr></tbody></table></div>
+          <div class="admin-library-toolbar">
+            <div class="admin-library-toolbar-title"><div><h2>本地漫画库</h2><p id="admin-library-path">正在读取漫画库路径…</p></div><button id="admin-library-refresh" class="admin-action-button" type="button">↻ 重新扫描</button></div>
+            <div id="admin-library-message" class="admin-settings-message" role="status">正在读取漫画库索引…</div>
+            <div class="admin-library-stats">
+              <article class="admin-library-stat"><small>漫画总数</small><strong id="admin-lib-total">—</strong><span>已识别的 CBZ / CBX</span></article>
+              <article class="admin-library-stat"><small>总页数</small><strong id="admin-lib-pages">—</strong><span>所有漫画页数合计</span></article>
+              <article class="admin-library-stat"><small>CBX 文件</small><strong id="admin-lib-cbx">—</strong><span>原生 CBX 格式</span></article>
+              <article class="admin-library-stat"><small>CBZ 文件</small><strong id="admin-lib-cbz">—</strong><span>兼容 CBZ 格式</span></article>
+            </div>
           </div>
-          <div class="admin-card admin-placeholder"><h2>格式分布</h2><p>CBZ、ZIP、CBX 等格式统计将在功能阶段接入真实数据。</p></div>
+          <div class="admin-card admin-library-browser">
+            <div class="admin-library-browser-head"><div><h2>漫画文件</h2><p>搜索、筛选和查看当前漫画库中的文件</p></div><span id="admin-library-updated" class="admin-library-updated">—</span></div>
+            <div class="admin-library-filters">
+              <input id="admin-library-search" type="search" placeholder="搜索标题、文件名、目录或分类…">
+              <select id="admin-library-format"><option value="all">全部格式</option><option value="CBX">CBX</option><option value="CBZ">CBZ</option></select>
+              <select id="admin-library-sort"><option value="title">标题排序</option><option value="pages-desc">页数：从多到少</option><option value="pages-asc">页数：从少到多</option><option value="recent">最近修改</option></select>
+            </div>
+            <div class="admin-table-wrap">
+              <table class="admin-table admin-library-table"><thead><tr><th>漫画标题</th><th>格式</th><th>页数</th><th>所在目录</th><th>阅读进度</th><th>操作</th></tr></thead><tbody id="admin-library-rows"><tr><td colspan="6">正在读取索引…</td></tr></tbody></table>
+            </div>
+            <div id="admin-library-empty" class="admin-library-empty" hidden>没有找到符合条件的漫画。</div>
+            <div class="admin-library-table-footer"><span id="admin-library-result-count">—</span><button id="admin-library-load-more" class="admin-quiet-button" type="button" hidden>加载更多</button></div>
+          </div>
+          <div class="admin-card admin-library-format-card">
+            <div class="admin-card-heading"><div><h2>格式分布</h2><p>根据当前索引实时统计</p></div></div>
+            <div id="admin-library-format-bars" class="admin-library-format-bars"><span>等待索引数据…</span></div>
+          </div>
         </div>
         <div class="admin-library-subpanel" data-library-panel="online">
           <div class="admin-online-intro">
@@ -138,4 +160,4 @@
     <footer class="admin-picker-footer"><span id="admin-picker-selected">尚未选择目录</span><button id="admin-picker-confirm" class="admin-action-button" type="button" disabled>选择此目录</button></footer>
   </section>
 </div>
-<script src="/app.js?v=gallery-import-ui-2" defer></script></body></html>
+<script src="/app.js?v=admin-library-functional-v1" defer></script></body></html>

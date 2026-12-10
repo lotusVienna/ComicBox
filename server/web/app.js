@@ -101,6 +101,104 @@ function setFolderDrawer(open){
 }
 $("folder-menu").onclick=()=>setFolderDrawer(!document.body.classList.contains("drawer-open"));$("drawer-backdrop").onclick=()=>setFolderDrawer(false);document.addEventListener("keydown",e=>{if(e.key==="Escape"&&document.body.classList.contains("drawer-open"))setFolderDrawer(false)});
 
+// Functional local library management, backed by the existing ComicBox library API.
+let adminLibraryItems=[],adminLibraryVisible=30,adminLibraryScanning=false;
+function adminLibraryFiltered(){
+ const q=$("admin-library-search").value.trim().toLocaleLowerCase();
+ const format=$("admin-library-format").value,sort=$("admin-library-sort").value;
+ let items=adminLibraryItems.filter(item=>{
+  const hay=[item.title,item.filename,item.category,item.folder,item.metadata?.series,item.metadata?.writer].join(" ").toLocaleLowerCase();
+  return (!q||hay.includes(q))&&(format==="all"||String(item.format||"").toUpperCase()===format);
+ });
+ if(sort==="pages-desc")items.sort((a,b)=>(b.page_count||0)-(a.page_count||0));
+ else if(sort==="pages-asc")items.sort((a,b)=>(a.page_count||0)-(b.page_count||0));
+ else if(sort==="recent")items.sort((a,b)=>(b.modified_at||0)-(a.modified_at||0));
+ else items.sort((a,b)=>String(a.title||"").localeCompare(String(b.title||""),"zh-CN",{numeric:true,sensitivity:"base"}));
+ return items;
+}
+function renderAdminLibrary(){
+ const items=adminLibraryFiltered(),tbody=$("admin-library-rows"),shown=items.slice(0,adminLibraryVisible);
+ tbody.replaceChildren();
+ if(!shown.length){
+  const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=6;td.textContent="没有符合条件的漫画。";tr.append(td);tbody.append(tr);
+ }
+ shown.forEach(item=>{
+  const tr=document.createElement("tr");
+  const title=document.createElement("td"),strong=document.createElement("strong"),filename=document.createElement("small");
+  strong.textContent=item.title||item.filename;filename.textContent=item.filename||"";title.append(strong,filename);
+  const fmt=document.createElement("td"),pill=document.createElement("span");pill.className="admin-format-pill "+String(item.format||"").toLowerCase();pill.textContent=item.format||"未知";fmt.append(pill);
+  const pages=document.createElement("td");pages.textContent=Number(item.page_count||0).toLocaleString();
+  const folder=document.createElement("td");folder.textContent=item.folder||"根目录";folder.title=folder.textContent;
+  const progress=document.createElement("td");progress.textContent=item.last_page?`读至 ${item.last_page} / ${item.page_count||"?"}`:"未开始";
+  const action=document.createElement("td"),button=document.createElement("button");button.type="button";button.className="admin-quiet-button";button.textContent="查看";
+  button.dataset.adminComicId=item.id;action.append(button);
+  tr.append(title,fmt,pages,folder,progress,action);tbody.append(tr);
+ });
+ $("admin-library-empty").hidden=items.length>0;
+ $("admin-library-result-count").textContent=`显示 ${shown.length} / ${items.length} 本（索引共 ${adminLibraryItems.length} 本）`;
+ $("admin-library-load-more").hidden=shown.length>=items.length;
+}
+function updateAdminLibraryStats(items){
+ const total=items.length,pages=items.reduce((sum,x)=>sum+(Number(x.page_count)||0),0);
+ const cbx=items.filter(x=>String(x.format).toUpperCase()==="CBX").length,cbz=items.filter(x=>String(x.format).toUpperCase()==="CBZ").length;
+ $("admin-lib-total").textContent=total.toLocaleString();
+ $("admin-lib-pages").textContent=pages.toLocaleString();
+ $("admin-lib-cbx").textContent=cbx.toLocaleString();
+ $("admin-lib-cbz").textContent=cbz.toLocaleString();
+ const groups=[["CBX",cbx],["CBZ",cbz]],max=Math.max(1,...groups.map(x=>x[1]));
+ const bars=$("admin-library-format-bars");bars.replaceChildren();
+ groups.forEach(([name,count])=>{
+  const row=document.createElement("div");row.className="admin-format-row";
+  const label=document.createElement("span");label.textContent=name;
+  const track=document.createElement("div");track.className="admin-format-track";
+  const fill=document.createElement("span");fill.style.width=`${count/max*100}%`;fill.className=name.toLowerCase();track.append(fill);
+  const value=document.createElement("b");value.textContent=count.toLocaleString();
+  row.append(label,track,value);bars.append(row);
+ });
+}
+async function loadAdminLibrary(){
+ const message=$("admin-library-message");
+ message.textContent="正在从服务器读取漫画库索引…";message.className="admin-settings-message";
+ try{
+  const [libraryResponse,settingsResponse]=await Promise.all([api("/api/library"),api("/api/admin/settings")]);
+  if(!libraryResponse.ok)throw new Error((await libraryResponse.json()).detail||"读取漫画库失败");
+  const data=await libraryResponse.json(),settings=await settingsResponse.json();
+  adminLibraryItems=Array.isArray(data.items)?data.items:[];
+  adminLibraryScanning=!!data.scanning;adminLibraryVisible=30;
+  $("admin-library-path").textContent=`当前路径：${settings.library_root||"—"}`;
+  $("admin-library-updated").textContent=data.cache_updated_at?`索引更新：${new Date(data.cache_updated_at*1000).toLocaleString()}`:"尚无扫描记录";
+  updateAdminLibraryStats(adminLibraryItems);renderAdminLibrary();
+  if(data.scan_error){message.textContent=`扫描出现问题：${data.scan_error}`;message.className="admin-settings-message error";}
+  else if(adminLibraryScanning){message.textContent=`正在扫描漫画库，当前已索引 ${adminLibraryItems.length.toLocaleString()} 本…`;message.className="admin-settings-message";}
+  else{message.textContent=`读取完成，共找到 ${adminLibraryItems.length.toLocaleString()} 本漫画。`;message.className="admin-settings-message success";}
+ }catch(err){message.textContent=`读取漫画库失败：${err.message||err}`;message.className="admin-settings-message error";}
+}
+$("admin-library-search").addEventListener("input",()=>{adminLibraryVisible=30;renderAdminLibrary()});
+$("admin-library-format").addEventListener("change",()=>{adminLibraryVisible=30;renderAdminLibrary()});
+$("admin-library-sort").addEventListener("change",()=>{adminLibraryVisible=30;renderAdminLibrary()});
+$("admin-library-load-more").onclick=()=>{adminLibraryVisible+=30;renderAdminLibrary()};
+$("admin-library-refresh").onclick=async()=>{
+ const button=$("admin-library-refresh"),message=$("admin-library-message");
+ button.disabled=true;button.textContent="正在启动扫描…";
+ try{
+  const response=await api("/api/library/refresh",{method:"POST"});
+  if(!response.ok)throw new Error((await response.json()).detail||"无法启动扫描");
+  message.textContent="已请求重新扫描，索引更新后会自动刷新列表。";message.className="admin-settings-message";
+  await loadAdminLibrary();
+  if(adminLibraryScanning){
+   const poll=async()=>{if(!$("admin-view")||$("admin-view").hidden)return;await loadAdminLibrary();if(adminLibraryScanning)setTimeout(poll,2500);};
+   setTimeout(poll,2500);
+  }
+ }catch(err){message.textContent=`重新扫描失败：${err.message||err}`;message.className="admin-settings-message error";}
+ finally{button.disabled=false;button.textContent="↻ 重新扫描";}
+};
+$("admin-library-rows").onclick=async e=>{
+ const button=e.target.closest("button[data-admin-comic-id]");if(!button)return;
+ const item=adminLibraryItems.find(x=>x.id===button.dataset.adminComicId);if(!item)return;
+ $("admin-view").hidden=true;document.body.classList.remove("admin-active");
+ await openComic(item);
+};
+
 // Gallery import UI preview only. These interactions modify local demo cards, not server jobs.
 const galleryDemoJobs=[
  {id:"1",title:"Sample Gallery — Illustration Collection",url:"e-hentai.org/g/123456/abcdef1234/",status:"running",done:32,total:50,message:"正在下载第 33 页"},
@@ -168,7 +266,7 @@ renderGalleryDemoJobs();
 
 // Admin UI preview: page navigation only; all displayed values are mock data.
 const adminTitles={dashboard:["仪表盘","漫画库与服务运行情况总览"],library:["漫画库管理","漫画资源位置与格式概览"],folders:["目录管理","查看漫画库目录结构"],scan:["扫描与索引","扫描任务与索引状态"],database:["数据库管理","数据库连接与存储信息"],system:["系统状态","服务运行环境与资源信息"],logs:["系统日志","查看服务事件与运行日志"],settings:["系统设置","ComicBox 基础配置" ]};
-function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];if(page==="settings")loadAdminSettings();}
+function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];if(page==="settings")loadAdminSettings();if(page==="library")loadAdminLibrary();}
 function openAdmin(){["library-view","detail-view","reader-view","admin-view"].forEach(id=>$(id).hidden=id!=="admin-view");document.body.classList.remove("library-active","reader-active");document.body.classList.add("admin-active");window.scrollTo(0,0);showAdminPage("dashboard");}
 function closeAdmin(){document.body.classList.remove("admin-active");show("library-view");}
 $("admin-open").onclick=openAdmin;$("admin-nav").onclick=e=>{const b=e.target.closest("button[data-admin-page]");if(b)showAdminPage(b.dataset.adminPage)};document.querySelectorAll("[data-admin-jump]").forEach(b=>b.onclick=()=>showAdminPage(b.dataset.adminJump));

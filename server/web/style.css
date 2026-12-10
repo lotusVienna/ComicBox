@@ -369,3 +369,11 @@ body.drawer-open{overflow:hidden}
 .admin-gallery-settings-grid>div{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid #2a2e38}.admin-gallery-settings-grid b{font-size:11px}.admin-gallery-settings-grid small{color:#858d9c;font-size:10px}.admin-gallery-settings-grid code{color:#b9a8ff;font-size:10px}
 @media(max-width:850px){.admin-online-intro{align-items:flex-start;flex-wrap:wrap}.admin-preview-pill{margin-left:58px}.admin-online-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.admin-online-url-row{flex-direction:column}.admin-online-url-row button{min-height:38px}.admin-gallery-job-meta{align-items:flex-start;flex-wrap:wrap}.admin-gallery-job-meta>span:nth-child(2){flex-basis:100%;order:3}.admin-gallery-settings-grid{grid-template-columns:1fr}.admin-queue-tools{align-items:flex-end;flex-direction:column;gap:5px}}
+
+
+/* Gallery import UI v2: choose CBX output directory using shared directory picker */
+.admin-gallery-output{display:grid;gap:7px;margin:12px 0 5px;padding:12px;border:1px solid #303541;border-radius:8px;background:#171a22}
+.admin-gallery-output-row{display:flex;gap:8px}
+.admin-gallery-output-row input{flex:1;min-width:0;height:36px;padding:0 10px;border:1px solid #3b414e;border-radius:7px;background:#11141b;color:#d9d4f5;font:inherit;font-size:11px}
+.admin-gallery-output>small{color:#818a9a;font-size:10px;line-height:1.55}
+@media(max-width:600px){.admin-gallery-output-row{flex-direction:column}.admin-gallery-output-row button{min-height:36px}}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111318"><title>ComicBox</title><link rel="stylesheet" href="/style.css?v=gallery-import-ui-1"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111318"><title>ComicBox</title><link rel="stylesheet" href="/style.css?v=gallery-import-ui-2"></head>
 <body>
 <header class="topbar"><button id="global-back" class="global-back-button" type="button" aria-label="返回">返回</button><a class="brand" href="/"><img class="brand-mark" src="/comicbox-logo.png?v=alpha1.13" alt="ComicBox logo"><span>ComicBox</span></a><strong id="desktop-reader-title" class="reader-title desktop-reader-only"></strong><div class="reader-controls desktop-reader-only"><span id="desktop-page-indicator">1 / 1</span><label class="scroll-step-control" title="电脑端每次上下滚动的屏幕比例"><span>滚动</span><input id="desktop-scroll-step" type="range" min="30" max="100" step="1" value="72"><output id="desktop-scroll-step-value">72%</output></label><button id="desktop-fit-toggle" class="reader-button" type="button">适屏</button><button id="desktop-fullscreen" class="reader-button" type="button">全屏</button></div><div class="top-actions"><span id="server-status" class="status"><i></i>读取本地缓存</span><button id="admin-open" class="admin-open-button icon-button header-action-button" type="button" title="后台管理" aria-label="后台管理"><span class="admin-open-icon" aria-hidden="true">▦</span></button><button id="refresh" class="icon-button header-action-button refresh-button" type="button" title="刷新漫画库" aria-label="刷新漫画库"><svg class="refresh-icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path class="refresh-ring" d="M38 19A15 15 0 1 0 39 27"/><path class="refresh-arrow" d="M30 10L39 19L27 20"/></svg></button><button id="folder-menu" class="icon-button header-action-button folder-menu-button" title="打开漫画目录" aria-label="打开漫画目录" aria-expanded="false">☰</button></div></header><div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
 <aside id="mobile-folder-drawer" class="mobile-folder-drawer" aria-label="漫画目录" aria-hidden="true">
@@ -65,6 +65,11 @@
             <div class="admin-card-heading"><div><h2>添加导入任务</h2><p>当前版本界面预览，提交不会发起真实网络请求</p></div><span class="admin-mini-icon">↗</span></div>
             <label class="admin-online-label" for="gallery-url">画廊 URL</label>
             <div class="admin-online-url-row"><input id="gallery-url" type="url" placeholder="粘贴画廊地址，例如 https://e-hentai.org/g/…/…" autocomplete="off"><button id="gallery-add-job" class="admin-action-button primary-action" type="button">＋ 添加任务</button></div>
+            <div class="admin-gallery-output">
+              <label class="admin-online-label" for="gallery-output-path">CBX 输出目录</label>
+              <div class="admin-gallery-output-row"><input id="gallery-output-path" type="text" value="/library" readonly><button id="gallery-browse-output" class="admin-action-button" type="button">选择目录</button></div>
+              <small>选择 CBX 文件保存位置。当前仅为界面预览，实际写入和目录权限检查将在下载功能接入时实现。</small>
+            </div>
             <div class="admin-online-hint">当前参考源码适配 E-Hentai 画廊页面。其他站点需要单独开发适配器。</div>
             <div id="gallery-add-message" class="admin-settings-message" role="status">添加任务、下载、暂停和继续功能将在后续接入真实后端。</div>
           </div>
@@ -133,4 +138,4 @@
     <footer class="admin-picker-footer"><span id="admin-picker-selected">尚未选择目录</span><button id="admin-picker-confirm" class="admin-action-button" type="button" disabled>选择此目录</button></footer>
   </section>
 </div>
-<script src="/app.js?v=gallery-import-ui-1" defer></script></body></html>
+<script src="/app.js?v=gallery-import-ui-2" defer></script></body></html>

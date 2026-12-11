@@ -2,9 +2,13 @@ import zipfile
 import sqlite3
 import time
 import json
+<<<<<<< HEAD
 import os
 import threading
 import httpx
+=======
+import threading
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
@@ -12,11 +16,15 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from .config import settings
+<<<<<<< HEAD
 
 # Original Docker-mounted library root; never widen this boundary after UI path changes.
 _CONFIGURED_LIBRARY_MOUNT_ROOT = settings.library_root.resolve()
 from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
 from .cbx_metadata import update_cbx_manifest, sanitize_changes
+=======
+from .library import get_page, inspect_archive, classify_comic, _archives, natural_key
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
               description="Read-only ComicBox library API")
@@ -28,6 +36,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+<<<<<<< HEAD
 
 # GalleryToCbxWeb backend bridge. The existing ComicBox Admin UI remains the only UI.
 # The downloader receives a dedicated host bind mount, never the whole library RW.
@@ -150,6 +159,8 @@ async def gallery_mkdir(payload: dict):
     return await _gallery_request("POST", "/api/mkdir", payload={"path": sidecar_path, "name": name})
 
 
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 # Persistent library snapshot: the Web UI reads SQLite immediately and never
 # waits for a NAS walk. A background worker refreshes the snapshot.
 _scan_lock = threading.Lock()
@@ -263,11 +274,15 @@ def _start_library_refresh() -> bool:
 
 @app.on_event("startup")
 def _startup_library_cache() -> None:
+<<<<<<< HEAD
     _load_runtime_config()
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
     _ensure_library_tables(settings.database_path)
     # Cached content is already available to /api/library before this scan ends.
     _start_library_refresh()
 
+<<<<<<< HEAD
 @app.get("/api/admin/settings")
 def admin_settings():
     """Return read-only runtime configuration for the local admin UI."""
@@ -296,6 +311,8 @@ def admin_settings():
     }
 
 
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 @app.get("/api/health")
 def health():
     try:
@@ -329,6 +346,7 @@ def refresh_library():
     return {"ok": True, "started": started, "scanning": True, "cached_count": len(items),
             "cache_updated_at": cache_state["last_scan"]}
 
+<<<<<<< HEAD
 class LibraryRootUpdate(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
 
@@ -431,6 +449,8 @@ def update_library_root(payload: LibraryRootUpdate):
     return {"ok": True, "library_root": str(candidate), "scan_started": True}
 
 
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 class ProgressUpdate(BaseModel):
     page: int = Field(ge=1, le=100000)
 
@@ -470,6 +490,7 @@ def save_progress(comic_id: str, payload: ProgressUpdate):
     return {"ok": True, "page": payload.page}
 
 
+<<<<<<< HEAD
 
 class MetadataEdit(BaseModel):
     changes: dict
@@ -580,6 +601,8 @@ def folder_cover(folder: str):
                     headers={"Cache-Control": "private, max-age=300",
                              "X-Content-Type-Options": "nosniff"})
 
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 @app.get("/api/comics/{comic_id:path}/pages/{page_number}")
 def comic_page(comic_id: str, page_number: int):
     if page_number < 1:

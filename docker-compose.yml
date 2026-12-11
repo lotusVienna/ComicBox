@@ -1,8 +1,12 @@
 services:
   comicbox-server:
     build:
+<<<<<<< HEAD
       context: .
       dockerfile: server/Dockerfile
+=======
+      context: ./server
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
     image: lotusvienna/comicbox-server:dev
     container_name: comicbox-server
     restart: unless-stopped
@@ -11,6 +15,7 @@ services:
     environment:
       COMICBOX_LIBRARY_ROOT: /library
       COMICBOX_DATABASE_PATH: /data/comicbox-server.sqlite3
+<<<<<<< HEAD
       COMICBOX_GALLERY_WORKER_URL: http://127.0.0.1:8781
       COMICBOX_GALLERY_OUTPUT_ROOT: /library/ComicBox-Imports
       DATA_DIR: /imports
@@ -24,13 +29,32 @@ services:
       - /mnt/MyCloudHome/Comics/ComicBox-Imports:/imports:rw
       - comicbox_data:/data
     shm_size: "1gb"
+=======
+    volumes:
+      # Read-only by design in alpha.1; do not change to rw yet.
+      - /mnt/MyCloudHome/Comics:/library:ro
+      - comicbox_data:/data
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     read_only: true
     tmpfs:
+<<<<<<< HEAD
       - /tmp:size=256m,exec,nosuid
 
 volumes:
   comicbox_data:
+=======
+      - /tmp:size=32m,noexec,nosuid
+    networks:
+      - comicbox
+
+volumes:
+  comicbox_data:
+
+networks:
+  comicbox:
+    driver: bridge
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345

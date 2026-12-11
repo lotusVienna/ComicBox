@@ -144,6 +144,7 @@ def list_library(root: Path, max_entries: int = 20000, database_path: Path | Non
             continue
     return sorted(items, key=lambda x: natural_key(x["title"]))
 
+<<<<<<< HEAD
 
 def find_folder_cover(root: Path, folder: str) -> Path | None:
     """Return the preferred cover image directly inside a library folder."""
@@ -181,6 +182,8 @@ def find_folder_cover(root: Path, folder: str) -> Path | None:
     rank = min(candidates)
     return sorted(candidates[rank], key=lambda x: (ext_order.get(x.suffix.lower(), 99), x.name.casefold()))[0]
 
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 def get_page(root: Path, comic_id: str, page_number: int, max_entries: int = 20000) -> tuple[bytes, str]:
     if not comic_id or "\\" in comic_id:
         raise FileNotFoundError

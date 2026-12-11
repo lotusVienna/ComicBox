@@ -72,6 +72,7 @@ def resolve_comic_uuid(
             return row[0]
 
         fingerprint = _fingerprint(path)
+<<<<<<< HEAD
         # A CBX manifest edit changes the archive fingerprint while its embedded
         # comic_id remains authoritative. Refresh that identity row in place.
         if normalized_embedded:
@@ -91,6 +92,8 @@ def resolve_comic_uuid(
                     (fingerprint, path.as_posix(), stat.st_size, stat.st_mtime_ns, normalized_embedded),
                 )
                 return normalized_embedded
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
         row = connection.execute(
             "SELECT comic_uuid FROM comic_identity WHERE fingerprint = ?",
             (fingerprint,),

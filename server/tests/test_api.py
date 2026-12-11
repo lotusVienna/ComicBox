@@ -2,7 +2,10 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app import main
 from pathlib import Path
+<<<<<<< HEAD
 import re
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
 import zipfile
 from io import BytesIO
 from PIL import Image
@@ -45,6 +48,7 @@ def test_web_homepage():
     response = client.get("/")
     assert response.status_code == 200
     assert "ComicBox" in response.text
+<<<<<<< HEAD
     # Cache-busting versions change with frontend releases; verify the script is present
     # without coupling the test to a specific version string.
     assert re.search(r'<script src="/app\.js\?v=[^"]+" defer></script>', response.text)
@@ -54,6 +58,9 @@ def test_web_homepage():
     assert 'class="brand-mark"' in response.text
     assert 'src="/comicbox-logo.png?v=' in response.text
     assert "按主程序 A 模式浏览" not in response.text
+=======
+    assert '<script src="/app.js?v=alpha1.4" defer></script>' in response.text
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
     assert 'id="category-nav"' in response.text
     assert '开始阅读' in (client.get('/app.js').text)
 
@@ -62,9 +69,12 @@ def test_web_assets():
     client = TestClient(app)
     response = client.get("/app.js")
     assert response.status_code == 200
+<<<<<<< HEAD
     logo = client.get("/comicbox-logo.png")
     assert logo.status_code == 200
     assert logo.headers["content-type"] == "image/png"
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345
     assert "loadLibrary" in response.text
     assert "CACHE_KEY" in response.text
     assert "全部漫画库" in response.text
@@ -97,6 +107,7 @@ def test_reading_progress_roundtrip(tmp_path, monkeypatch):
         payload = client.get("/api/library").json()
     item = payload["items"][0]
     assert item["last_page"] == 3
+<<<<<<< HEAD
 
 
 def test_folder_cover_priority_and_endpoint(tmp_path, monkeypatch):
@@ -261,3 +272,5 @@ def test_metadata_edit_rejects_mismatched_write_mount(tmp_path, monkeypatch):
     assert response.status_code == 409
     with zipfile.ZipFile(library / "demo.cbx") as archive:
         assert __import__("json").loads(archive.read("manifest.json"))["title"] == "Original title"
+=======
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345

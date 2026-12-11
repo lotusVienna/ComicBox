@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Build the existing GalleryToCbxWeb downloader from source.
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS gallery-build
 WORKDIR /src
@@ -40,3 +41,26 @@ EXPOSE 8780
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/health', timeout=3)"
 ENTRYPOINT ["/entrypoint.sh"]
+=======
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app ./app
+COPY web ./web
+RUN useradd --system --uid 10001 --create-home comicbox \
+    && mkdir -p /data \
+    && chown -R comicbox:comicbox /app /data
+USER comicbox
+
+EXPOSE 8780
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/api/health', timeout=3)"
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8780"]
+>>>>>>> d728d7ae38818ed77d764ef68b321e71a3183345

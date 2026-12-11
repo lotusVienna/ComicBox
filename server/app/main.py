@@ -31,7 +31,7 @@ app.add_middleware(
 
 # GalleryToCbxWeb backend bridge. The existing ComicBox Admin UI remains the only UI.
 # The downloader receives a dedicated host bind mount, never the whole library RW.
-_GALLERY_URL = os.environ.get("COMICBOX_GALLERY_SERVICE_URL", "http://gallerytocbx:8781").rstrip("/")
+_GALLERY_URL = os.environ.get("COMICBOX_GALLERY_WORKER_URL", "http://127.0.0.1:8781").rstrip("/")
 _GALLERY_OUTPUT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_OUTPUT_ROOT", str(settings.library_root / "ComicBox-Imports"))).expanduser()
 _gallery_client_timeout = httpx.Timeout(20.0, connect=5.0)
 _gallery_completed_seen: set[str] = set()
@@ -57,16 +57,16 @@ def _gallery_to_sidecar(path_value: str | None) -> tuple[Path, str]:
         raise HTTPException(status_code=400, detail="输出目录必须位于专用 ComicBox-Imports 目录内") from exc
     if not resolved.is_dir():
         raise HTTPException(status_code=400, detail="输出路径不是目录")
-    sidecar_path = "/data" if str(relative) == "." else "/data/" + relative.as_posix()
+    sidecar_path = "/imports" if str(relative) == "." else "/imports/" + relative.as_posix()
     return resolved, sidecar_path
 
 def _sidecar_to_gallery(path_value: str | None) -> str:
     root = _gallery_root()
-    raw = str(path_value or "/data")
-    if raw == "/data":
+    raw = str(path_value or "/imports")
+    if raw == "/imports":
         return str(root)
-    if raw.startswith("/data/"):
-        return str(root / raw[len("/data/"):])
+    if raw.startswith("/imports/"):
+        return str(root / raw[len("/imports/"):])
     return str(root)
 
 async def _gallery_request(method: str, path: str, *, params=None, payload=None):
@@ -82,7 +82,7 @@ async def _gallery_request(method: str, path: str, *, params=None, payload=None)
             raise HTTPException(status_code=response.status_code, detail=detail)
         return data
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=503, detail=f"在线画廊服务暂不可用：{exc}") from exc
+        raise HTTPException(status_code=503, detail=f"ComicBox 内置画廊引擎暂不可用：{exc}") from exc
 
 @app.get("/api/admin/gallery/state")
 async def gallery_state():
@@ -91,7 +91,7 @@ async def gallery_state():
     data["dataDir"] = str(_gallery_root())
     for job in data.get("jobs", []):
         if job.get("output"):
-            job["output"] = _sidecar_to_gallery(job["output"]) if str(job["output"]).startswith("/data") else job["output"]
+            job["output"] = _sidecar_to_gallery(job["output"]) if str(job["output"]).startswith("/imports") else job["output"]
         if job.get("status") == "done" and job.get("id") not in _gallery_completed_seen:
             # If another scan is running, retry on the next state poll instead of losing the refresh.
             # Completed CBX files are already inside the library tree; refresh the index once.

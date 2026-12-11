@@ -335,13 +335,13 @@ async function loadGalleryState(){
   $("gallery-setting-delay").textContent=`${gallerySettings.minDelay}–${gallerySettings.maxDelay} 秒`;
   $("gallery-setting-resume").textContent=gallerySettings.autoResumeMinutes?`${gallerySettings.autoResumeMinutes} 分钟` : "手动继续";
   $("gallery-setting-temp").textContent=gallerySettings.deleteTemp?"验证成功后删除":"保留临时文件";
-  $("gallery-service-status").textContent="● 导入服务已连接";
+  $("gallery-service-status").textContent="● 内置导入引擎已连接";
   renderGalleryJobs();
   if(galleryPollTimer)clearTimeout(galleryPollTimer);
   if(galleryJobs.some(x=>["queued","running","waiting"].includes(x.status)))galleryPollTimer=setTimeout(loadGalleryState,2500);
  }catch(err){
-  $("gallery-service-status").textContent="● 导入服务不可用";
-  galleryMessage("无法连接在线画廊导入服务："+(err.message||err),true);
+  $("gallery-service-status").textContent="● 内置导入引擎不可用";
+  galleryMessage("无法连接 ComicBox 内置画廊引擎："+(err.message||err),true);
   if(galleryPollTimer)clearTimeout(galleryPollTimer);
   galleryPollTimer=setTimeout(loadGalleryState,10000);
  }

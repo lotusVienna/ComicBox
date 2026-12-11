@@ -22,11 +22,11 @@ def test_gallery_output_root_maps_only_dedicated_folder(monkeypatch, tmp_path):
 
     resolved, sidecar = main._gallery_to_sidecar(str(dedicated))
     assert resolved == dedicated
-    assert sidecar == "/data"
+    assert sidecar == "/imports"
 
     resolved, sidecar = main._gallery_to_sidecar(str(dedicated / "nested"))
     assert resolved == dedicated / "nested"
-    assert sidecar == "/data/nested"
+    assert sidecar == "/imports/nested"
 
 
 def test_gallery_picker_rejects_other_library_directories(monkeypatch, tmp_path):
@@ -42,5 +42,5 @@ def test_gallery_picker_rejects_other_library_directories(monkeypatch, tmp_path)
 
 def test_sidecar_paths_are_presented_as_virtual_gallery_paths(monkeypatch, tmp_path):
     _, dedicated, _ = configure_gallery_roots(monkeypatch, tmp_path)
-    assert main._sidecar_to_gallery("/data") == str(dedicated)
-    assert main._sidecar_to_gallery("/data/nested/book.cbx") == str(dedicated / "nested" / "book.cbx")
+    assert main._sidecar_to_gallery("/imports") == str(dedicated)
+    assert main._sidecar_to_gallery("/imports/nested/book.cbx") == str(dedicated / "nested" / "book.cbx")

@@ -10,7 +10,7 @@ using SkiaSharp;
 // ───────────────────────── 启动 / 路由 ─────────────────────────
 
 var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.UseUrls("http://0.0.0.0:" + (Environment.GetEnvironmentVariable("PORT") ?? "8781"));
+builder.WebHost.UseUrls("http://127.0.0.1:" + (Environment.GetEnvironmentVariable("PORT") ?? "8781"));
 var app = builder.Build();
 
 // 可选访问密码（环境变量 APP_PASSWORD）。启用时使用站内登录页和 HttpOnly Cookie。
@@ -70,7 +70,6 @@ app.Use(async (ctx, next) =>
 
 var mgr = new JobManager();
 mgr.Start();
-app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "gallerytocbx" }));
 
 app.MapGet("/api/state", () => Results.Json(new
 {
@@ -140,6 +139,7 @@ app.Run();
 // ───────────────────────── 基础类型 ─────────────────────────
 
 record AddReq(string Url);
+record LoginReq(string Password);
 record MkdirReq(string Path, string Name);
 
 static class Cfg
@@ -300,8 +300,8 @@ class JobManager
 
     public object Add(string url)
     {
-        var m = Regex.Match(url ?? "", @"^https?://(?:www\.)?e-hentai\.org/g/(\d+)/([0-9a-f]+)/?(?:\?.*)?$", RegexOptions.IgnoreCase);
-        if (!m.Success) throw new InvalidOperationException("目前只支持 E-Hentai 画廊地址：https://e-hentai.org/g/数字/哈希/");
+        var m = Regex.Match(url ?? "", @"/g/(\d+)/([0-9a-f]+)", RegexOptions.IgnoreCase);
+        if (!m.Success) throw new InvalidOperationException("地址格式不对，应类似 https://e-hentai.org/g/数字/哈希/");
         string gid = m.Groups[1].Value;
         string norm = $"https://e-hentai.org/g/{gid}/{m.Groups[2].Value}/";
         lock (_lock)
@@ -792,8 +792,8 @@ class Downloader
         var chars = m.Tags.Where(t => t.StartsWith("character:")).Select(t => t.Substring(10)).ToList();
         var tags = m.Tags.Where(t => !t.StartsWith("character:") && !t.StartsWith("artist:") && !t.StartsWith("language:")).ToList();
 
-        // Never invent a publication date when the source page does not provide one.
-        string date = Regex.Match(m.Posted ?? "", @"\d{4}-\d{2}-\d{2}").Value;
+        string date = Regex.Match(m.Posted, @"\d{4}-\d{2}-\d{2}").Value;
+        // Unknown publication dates stay empty; do not invent a date.
 
         var langMap = new Dictionary<string, string>
         {
@@ -820,8 +820,7 @@ class Downloader
             ["date"] = date,
             ["language_iso"] = iso ?? "",
             ["image_formats"] = formats,
-            // The source scraper does not reliably establish an age rating; leave it unknown.
-            ["age_rating"] = "",
+            ["age_rating"] = "", // Unknown rating is not automatically classified as 18+.
             ["black_and_white"] = null,
             ["reading_direction"] = "rtl",
             ["page_count"] = m.Total,

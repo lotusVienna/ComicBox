@@ -7,40 +7,53 @@ from app import main
 
 
 def configure_gallery_roots(monkeypatch, tmp_path: Path):
-    library = tmp_path / "Comics"
-    dedicated = library / "ComicBox-Imports"
-    (dedicated / "nested").mkdir(parents=True)
-    outside = library / "Other"
+    staging = tmp_path / "staging"
+    (staging / "nested").mkdir(parents=True)
+    imports = tmp_path / "ComicBox-Imports"
+    imports.mkdir()
+    monkeypatch.setattr(main, "_GALLERY_STAGING_ROOT", staging)
+    monkeypatch.setattr(main, "_GALLERY_IMPORT_ROOT", imports)
+    return staging, imports
+
+
+def test_gallery_picker_maps_only_staging(monkeypatch, tmp_path):
+    staging, _ = configure_gallery_roots(monkeypatch, tmp_path)
+    resolved, sidecar = main._gallery_to_sidecar(str(staging))
+    assert resolved == staging
+    assert sidecar == "/staging"
+
+    resolved, sidecar = main._gallery_to_sidecar(str(staging / "nested"))
+    assert resolved == staging / "nested"
+    assert sidecar == "/staging/nested"
+
+
+def test_gallery_picker_rejects_paths_outside_staging(monkeypatch, tmp_path):
+    staging, _ = configure_gallery_roots(monkeypatch, tmp_path)
+    outside = tmp_path / "outside"
     outside.mkdir()
-    monkeypatch.setattr(main.settings, "library_root", library)
-    monkeypatch.setattr(main, "_GALLERY_OUTPUT_ROOT", dedicated)
-    return library, dedicated, outside
-
-
-def test_gallery_output_root_maps_only_dedicated_folder(monkeypatch, tmp_path):
-    library, dedicated, _ = configure_gallery_roots(monkeypatch, tmp_path)
-
-    resolved, sidecar = main._gallery_to_sidecar(str(dedicated))
-    assert resolved == dedicated
-    assert sidecar == "/imports"
-
-    resolved, sidecar = main._gallery_to_sidecar(str(dedicated / "nested"))
-    assert resolved == dedicated / "nested"
-    assert sidecar == "/imports/nested"
-
-
-def test_gallery_picker_rejects_other_library_directories(monkeypatch, tmp_path):
-    library, dedicated, outside = configure_gallery_roots(monkeypatch, tmp_path)
-
     with pytest.raises(HTTPException) as exc:
         main._gallery_to_sidecar(str(outside))
     assert exc.value.status_code == 400
 
-    with pytest.raises(HTTPException):
-        main._gallery_to_sidecar(str(library))
+
+def test_sidecar_paths_are_presented_as_staging_paths(monkeypatch, tmp_path):
+    staging, _ = configure_gallery_roots(monkeypatch, tmp_path)
+    assert main._sidecar_to_gallery("/staging") == str(staging)
+    assert main._sidecar_to_gallery("/staging/nested/book.cbx") == str(staging / "nested" / "book.cbx")
 
 
-def test_sidecar_paths_are_presented_as_virtual_gallery_paths(monkeypatch, tmp_path):
-    _, dedicated, _ = configure_gallery_roots(monkeypatch, tmp_path)
-    assert main._sidecar_to_gallery("/imports") == str(dedicated)
-    assert main._sidecar_to_gallery("/imports/nested/book.cbx") == str(dedicated / "nested" / "book.cbx")
+def test_completed_cbx_is_promoted_only_from_staging(monkeypatch, tmp_path):
+    staging, imports = configure_gallery_roots(monkeypatch, tmp_path)
+    import zipfile
+    source = staging / "book.cbx"
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+        archive.writestr("index.json", "{}")
+    promoted = main._promote_gallery_output(str(source))
+    assert promoted == str(imports / "book.cbx")
+    assert (imports / "book.cbx").is_file()
+
+    outside = tmp_path / "outside.cbx"
+    with zipfile.ZipFile(outside, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+    assert main._promote_gallery_output(str(outside)) is None

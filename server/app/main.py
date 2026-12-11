@@ -3,6 +3,8 @@ import sqlite3
 import time
 import json
 import os
+import shutil
+import hashlib
 import threading
 import httpx
 from pydantic import BaseModel, Field
@@ -29,22 +31,18 @@ app.add_middleware(
 )
 
 
-# GalleryToCbxWeb backend bridge. The existing ComicBox Admin UI remains the only UI.
-# The downloader receives a dedicated host bind mount, never the whole library RW.
-_GALLERY_URL = os.environ.get("COMICBOX_GALLERY_WORKER_URL", "http://127.0.0.1:8781").rstrip("/")
-_GALLERY_OUTPUT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_OUTPUT_ROOT", str(settings.library_root / "ComicBox-Imports"))).expanduser()
-_gallery_client_timeout = httpx.Timeout(20.0, connect=5.0)
+# GTB is a separate private service. CBWeb is the only browser-facing UI.
+_GALLERY_URL = os.environ.get("COMICBOX_GTB_URL", "http://gtb:8781").rstrip("/")
+_GALLERY_TOKEN = os.environ.get("COMICBOX_GTB_SERVICE_TOKEN", "")
+_GALLERY_STAGING_ROOT = Path(os.environ.get("COMICBOX_GALLERY_STAGING_ROOT", "/staging")).expanduser()
+_GALLERY_IMPORT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_IMPORT_ROOT", "/imports")).expanduser()
+_gallery_client_timeout = httpx.Timeout(30.0, connect=5.0)
 _gallery_completed_seen: set[str] = set()
 
 def _gallery_root() -> Path:
-    library_root = settings.library_root.resolve()
-    root = _GALLERY_OUTPUT_ROOT.resolve()
-    try:
-        root.relative_to(library_root)
-    except ValueError as exc:
-        raise HTTPException(status_code=500, detail="画廊输出根目录必须位于当前漫画库内") from exc
+    root = _GALLERY_STAGING_ROOT.resolve()
     if not root.is_dir():
-        raise HTTPException(status_code=503, detail="画廊专用输出目录不可用；请先创建并挂载 ComicBox-Imports 目录")
+        raise HTTPException(status_code=503, detail="GTB staging 目录不可用；请检查共享 staging volume")
     return root
 
 def _gallery_to_sidecar(path_value: str | None) -> tuple[Path, str]:
@@ -54,35 +52,85 @@ def _gallery_to_sidecar(path_value: str | None) -> tuple[Path, str]:
         resolved = candidate.resolve(strict=True)
         relative = resolved.relative_to(root)
     except (OSError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail="输出目录必须位于专用 ComicBox-Imports 目录内") from exc
+        raise HTTPException(status_code=400, detail="输出目录必须位于 GTB staging 目录内") from exc
     if not resolved.is_dir():
         raise HTTPException(status_code=400, detail="输出路径不是目录")
-    sidecar_path = "/imports" if str(relative) == "." else "/imports/" + relative.as_posix()
+    sidecar_path = "/staging" if str(relative) == "." else "/staging/" + relative.as_posix()
     return resolved, sidecar_path
 
 def _sidecar_to_gallery(path_value: str | None) -> str:
     root = _gallery_root()
-    raw = str(path_value or "/imports")
-    if raw == "/imports":
+    raw = str(path_value or "/staging")
+    if raw == "/staging":
         return str(root)
-    if raw.startswith("/imports/"):
-        return str(root / raw[len("/imports/"):])
+    if raw.startswith("/staging/"):
+        relative = Path(raw[len("/staging/"):])
+        candidate = (root / relative).resolve()
+        try:
+            candidate.relative_to(root)
+            return str(candidate)
+        except ValueError:
+            pass
     return str(root)
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 async def _gallery_request(method: str, path: str, *, params=None, payload=None):
+    if len(_GALLERY_TOKEN) < 32:
+        raise HTTPException(status_code=503, detail="CBWeb 与 GTB 的服务间 Token 尚未配置")
     try:
         async with httpx.AsyncClient(timeout=_gallery_client_timeout) as client:
-            response = await client.request(method, _GALLERY_URL + path, params=params, json=payload)
+            response = await client.request(
+                method, _GALLERY_URL + path, params=params, json=payload,
+                headers={"X-GTB-Service-Token": _GALLERY_TOKEN},
+            )
         try:
             data = response.json()
         except ValueError:
             data = {"error": response.text[:1000]}
         if response.status_code >= 400:
-            detail = data.get("error") or data.get("detail") or f"画廊服务返回 HTTP {response.status_code}"
+            detail = data.get("error") or data.get("detail") or f"GTB 返回 HTTP {response.status_code}"
             raise HTTPException(status_code=response.status_code, detail=detail)
         return data
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=503, detail=f"ComicBox 内置画廊引擎暂不可用：{exc}") from exc
+        raise HTTPException(status_code=503, detail=f"GTB 下载服务暂不可用：{exc}") from exc
+
+def _promote_gallery_output(output_path: str) -> str | None:
+    staging = _gallery_root()
+    source = Path(output_path).resolve()
+    try:
+        source.relative_to(staging)
+    except ValueError:
+        return None
+    if not source.is_file() or source.suffix.lower() != ".cbx":
+        return None
+    try:
+        with zipfile.ZipFile(source) as archive:
+            if "manifest.json" not in archive.namelist() or archive.testzip() is not None:
+                return None
+    except (OSError, zipfile.BadZipFile):
+        return None
+
+    destination_root = _GALLERY_IMPORT_ROOT.resolve()
+    if not destination_root.is_dir():
+        raise HTTPException(status_code=503, detail="ComicBox-Imports 正式导入目录不可用")
+    destination = destination_root / source.name
+    if destination.exists():
+        source_hash = _file_sha256(source)
+        if _file_sha256(destination) == source_hash:
+            return str(destination)
+        destination = destination_root / f"{source.stem}-{source_hash[:8]}.cbx"
+        if destination.exists():
+            return str(destination)
+    temp = destination.with_suffix(destination.suffix + ".part")
+    shutil.copy2(source, temp)
+    os.replace(temp, destination)
+    return str(destination)
 
 @app.get("/api/admin/gallery/state")
 async def gallery_state():
@@ -91,12 +139,19 @@ async def gallery_state():
     data["dataDir"] = str(_gallery_root())
     for job in data.get("jobs", []):
         if job.get("output"):
-            job["output"] = _sidecar_to_gallery(job["output"]) if str(job["output"]).startswith("/imports") else job["output"]
-        if job.get("status") == "done" and job.get("id") not in _gallery_completed_seen:
-            # If another scan is running, retry on the next state poll instead of losing the refresh.
-            # Completed CBX files are already inside the library tree; refresh the index once.
-            if _start_library_refresh():
-                _gallery_completed_seen.add(job["id"])
+            output = str(job["output"])
+            if output.startswith("/staging"):
+                output = _sidecar_to_gallery(output)
+            if job.get("status") == "done" and job.get("id") not in _gallery_completed_seen:
+                imported = _promote_gallery_output(output)
+                if imported:
+                    job["output"] = imported
+                    _gallery_completed_seen.add(job["id"])
+                    _start_library_refresh()
+                else:
+                    job["output"] = output
+            else:
+                job["output"] = output
     return data
 
 class GalleryJobRequest(BaseModel):

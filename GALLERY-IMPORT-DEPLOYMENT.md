@@ -1,67 +1,34 @@
-# ComicBox 内置在线画廊导入 — 单容器部署说明
+# Gallery Import 双服务部署检查
 
-## 架构
+## 必需环境变量
 
-- 用户只访问 ComicBox `:8780`，并继续使用 ComicBox 后台原有「在线画廊导入」页面。
-- 原始 `GalleryToCbxWeb` C# / .NET 8 / Playwright 下载核心被编译进 ComicBox 镜像。
-- 启动时由同一个容器的 entrypoint 启动内部 worker，worker 只监听 `127.0.0.1:8781`；不创建第二个容器、不发布第二个端口、不使用 Docker 服务发现。
-- FastAPI 通过容器内 loopback 调用 worker，统一由 ComicBox 页面和 API 管理任务。
+- `COMICBOX_GALLERY_STAGING_ROOT=/staging`（Compose 已设置）
+- `COMICBOX_GALLERY_IMPORT_ROOT=/library/ComicBox-Imports`（Compose 已设置）
+- `COMICBOX_GTB_URL=http://gtb:8781`（Compose 已设置）
+- `COMICBOX_GTB_SERVICE_TOKEN`（来自 `.env`）
+- GTB 的 `GTB_SERVICE_TOKEN` 必须与 CBWeb 的值完全一致。
 
-## 写入边界
+## 容器挂载
 
-- `/mnt/MyCloudHome/Comics:/library:ro` 保持整个漫画库只读。
-- 只有 `/mnt/MyCloudHome/Comics/ComicBox-Imports` 这个专用目录通过嵌套 bind mount 映射为可写目录。
-- worker 的 `DATA_DIR=/imports`，只能在该专用目录及其子目录写入。
-- 同一宿主机目录同时映射为 `/library/ComicBox-Imports`（供 ComicBox 索引）和 `/imports`（供下载 worker）。
-- SQLite 与 worker 设置仍在持久化 `/data` volume，不与下载目录混用。
+| 服务 | 路径 | 权限 | 用途 |
+|---|---|---|---|
+| CBWeb | `/library` | RO | 正式漫画库 |
+| CBWeb | `/library/ComicBox-Imports` | RW | 经过 CBWeb 验证后正式导入 |
+| CBWeb | `/staging` | RO | 读取 GTB 完成的临时 CBX |
+| GTB | `/staging` | RW | 下载任务、断点数据、待验收 CBX |
+| GTB | `/config` | RW | 下载设置 |
 
-## 部署前准备
+GTB 不挂载 `/library`，因此无法直接改动正式漫画库。
 
-先确认漫画库路径存在，然后只创建专用导入目录。不要对整个漫画库执行递归 chmod/chown：
+## 首次验收
 
-```sh
-mkdir -p /mnt/MyCloudHome/Comics/ComicBox-Imports
-chown 10001:10001 /mnt/MyCloudHome/Comics/ComicBox-Imports
-chmod 0750 /mnt/MyCloudHome/Comics/ComicBox-Imports
-```
-
-如果宿主机文件系统不支持 POSIX ownership，请按 iStoreOS 实际挂载方式设置 ACL/权限；不要扩大到父级漫画库目录。
-
-## GitHub Actions 构建上下文
-
-`.github/workflows/docker.yml` 使用仓库根目录 `context: .`，Dockerfile 保持 `file: ./server/Dockerfile`。这是必要配置：Dockerfile 从仓库根目录引用 `server/` 与 `gallerytocbx/`，不能将 `./server` 作为构建上下文。
-
-## 构建和启动
-
-在包含本文件的项目根目录执行：
-
-```sh
-docker compose config -q
-docker compose build comicbox-server
-docker compose up -d comicbox-server
-docker compose ps
-```
-
-这是一个服务定义、一个容器。不要再部署旧方案中的 `gallerytocbx` 服务，也不要发布 8781 端口。
-
-## 检查
-
-```sh
-docker logs --tail 100 comicbox-server
-curl -fsS http://127.0.0.1:8780/api/health
-
-docker exec comicbox-server sh -c 'python - <<"PY"
-import urllib.request
-r=urllib.request.urlopen("http://127.0.0.1:8781/api/state", timeout=3)
-print(r.status, r.read(300).decode())
-PY'
-```
-
-预期：容器健康；ComicBox 页面能显示「导入引擎已连接」；容器内 8781 可访问，但宿主机没有 8781 映射端口。
-
-## 注意
-
-- 目前原始下载器仅支持 E-Hentai 画廊页面，不能据此认为 ExHentai 或其他站点已支持。
-- Playwright/Chromium 需要访问目标站点的网络；站点限流、验证码、Cookie 或地区访问限制仍可能影响任务。
-- 本包没有在 iStoreOS 实机上构建 Docker 镜像或执行真实画廊下载。必须先部署验收，再宣布端到端完成。
-- 未知发布日期保持空值；未知年龄评级不再自动标成 `18+`。
+1. `docker compose config` 检查 Compose 展开结果。
+2. `docker compose pull && docker compose up -d`。
+3. `docker compose ps` 确认两个容器健康。
+4. 在容器网络中无 Token 请求 GTB API，应返回 401。
+5. 使用 CBWeb Gallery Import 页面提交测试任务。
+6. 检查 GTB staging 出现 `.work` 和 CBX 文件。
+7. 完成任务后检查 CBWeb 是否验证并复制到 `ComicBox-Imports`。
+8. 检查 CBWeb 是否触发漫画库刷新。
+9. 重启 GTB，检查未完成任务是否恢复。
+10. 停止 GTB，确认 CBWeb 阅读和漫画管理仍可用。

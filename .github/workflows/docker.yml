@@ -39,7 +39,7 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: Run tests
         working-directory: server
-        run: python -m pytest -v
+        run: COMICBOX_DATABASE_PATH="${RUNNER_TEMP}/comicbox-ci.sqlite3" python -m pytest -v
 
   docker:
     name: Build and publish CBWeb image

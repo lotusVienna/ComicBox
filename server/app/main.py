@@ -59,7 +59,7 @@ async def admin_auth_status(request: Request):
     return security.admin_status(request.cookies.get(security.COOKIE_NAME))
 
 @app.post("/api/admin/auth/login")
-async def admin_auth_login(payload: dict):
+async def admin_auth_login(payload: dict, request: Request):
     password = str(payload.get("password", ""))
     token = security.login(password)
     if not token:

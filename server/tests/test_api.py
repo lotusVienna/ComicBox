@@ -261,3 +261,14 @@ def test_metadata_edit_rejects_mismatched_write_mount(tmp_path, monkeypatch):
     assert response.status_code == 409
     with zipfile.ZipFile(library / "demo.cbx") as archive:
         assert __import__("json").loads(archive.read("manifest.json"))["title"] == "Original title"
+
+def test_admin_login_sets_http_only_cookie():
+    # The first-run password is generated during app initialization in this test process.
+    password = main._INITIAL_ADMIN_PASSWORD
+    assert password
+    response = TestClient(app).post("/api/admin/auth/login", json={"password": password})
+    assert response.status_code == 200
+    cookie = response.headers.get("set-cookie", "")
+    assert "comicbox_admin=" in cookie
+    assert "httponly" in cookie.lower()
+

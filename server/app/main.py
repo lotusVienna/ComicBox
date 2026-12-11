@@ -4,6 +4,7 @@ import time
 import json
 import os
 import threading
+import httpx
 from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +27,128 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+# GalleryToCbxWeb backend bridge. The existing ComicBox Admin UI remains the only UI.
+# The downloader receives a dedicated host bind mount, never the whole library RW.
+_GALLERY_URL = os.environ.get("COMICBOX_GALLERY_SERVICE_URL", "http://gallerytocbx:8781").rstrip("/")
+_GALLERY_OUTPUT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_OUTPUT_ROOT", str(settings.library_root / "ComicBox-Imports"))).expanduser()
+_gallery_client_timeout = httpx.Timeout(20.0, connect=5.0)
+_gallery_completed_seen: set[str] = set()
+
+def _gallery_root() -> Path:
+    library_root = settings.library_root.resolve()
+    root = _GALLERY_OUTPUT_ROOT.resolve()
+    try:
+        root.relative_to(library_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="画廊输出根目录必须位于当前漫画库内") from exc
+    if not root.is_dir():
+        raise HTTPException(status_code=503, detail="画廊专用输出目录不可用；请先创建并挂载 ComicBox-Imports 目录")
+    return root
+
+def _gallery_to_sidecar(path_value: str | None) -> tuple[Path, str]:
+    root = _gallery_root()
+    candidate = Path(path_value or str(root)).expanduser()
+    try:
+        resolved = candidate.resolve(strict=True)
+        relative = resolved.relative_to(root)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="输出目录必须位于专用 ComicBox-Imports 目录内") from exc
+    if not resolved.is_dir():
+        raise HTTPException(status_code=400, detail="输出路径不是目录")
+    sidecar_path = "/data" if str(relative) == "." else "/data/" + relative.as_posix()
+    return resolved, sidecar_path
+
+def _sidecar_to_gallery(path_value: str | None) -> str:
+    root = _gallery_root()
+    raw = str(path_value or "/data")
+    if raw == "/data":
+        return str(root)
+    if raw.startswith("/data/"):
+        return str(root / raw[len("/data/"):])
+    return str(root)
+
+async def _gallery_request(method: str, path: str, *, params=None, payload=None):
+    try:
+        async with httpx.AsyncClient(timeout=_gallery_client_timeout) as client:
+            response = await client.request(method, _GALLERY_URL + path, params=params, json=payload)
+        try:
+            data = response.json()
+        except ValueError:
+            data = {"error": response.text[:1000]}
+        if response.status_code >= 400:
+            detail = data.get("error") or data.get("detail") or f"画廊服务返回 HTTP {response.status_code}"
+            raise HTTPException(status_code=response.status_code, detail=detail)
+        return data
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"在线画廊服务暂不可用：{exc}") from exc
+
+@app.get("/api/admin/gallery/state")
+async def gallery_state():
+    data = await _gallery_request("GET", "/api/state")
+    data["settings"]["saveDir"] = _sidecar_to_gallery(data["settings"].get("saveDir"))
+    data["dataDir"] = str(_gallery_root())
+    for job in data.get("jobs", []):
+        if job.get("output"):
+            job["output"] = _sidecar_to_gallery(job["output"]) if str(job["output"]).startswith("/data") else job["output"]
+        if job.get("status") == "done" and job.get("id") not in _gallery_completed_seen:
+            # If another scan is running, retry on the next state poll instead of losing the refresh.
+            # Completed CBX files are already inside the library tree; refresh the index once.
+            if _start_library_refresh():
+                _gallery_completed_seen.add(job["id"])
+    return data
+
+class GalleryJobRequest(BaseModel):
+    url: str = Field(min_length=12, max_length=2048)
+
+class GallerySettingsRequest(BaseModel):
+    saveDir: str = Field(min_length=1, max_length=1024)
+    minDelay: int = Field(default=2, ge=1, le=120)
+    maxDelay: int = Field(default=5, ge=1, le=300)
+    deleteTemp: bool = True
+    autoResumeMinutes: int = Field(default=60, ge=0, le=1440)
+
+@app.post("/api/admin/gallery/jobs")
+async def gallery_add_job(payload: GalleryJobRequest):
+    if not __import__("re").fullmatch(r"https?://(?:www\.)?e-hentai\.org/g/\d+/[0-9a-f]+/?(?:\?.*)?", payload.url.strip(), __import__("re").I):
+        raise HTTPException(status_code=400, detail="目前只支持 E-Hentai 画廊地址")
+    _gallery_root()  # Fail early when the dedicated writable target is not mounted.
+    return await _gallery_request("POST", "/api/jobs", payload={"url": payload.url.strip()})
+
+@app.post("/api/admin/gallery/jobs/{job_id}/{action}")
+async def gallery_job_action(job_id: str, action: str):
+    if action not in {"pause", "resume", "remove"}:
+        raise HTTPException(status_code=400, detail="不支持的任务操作")
+    return await _gallery_request("POST", f"/api/jobs/{job_id}/{action}")
+
+@app.post("/api/admin/gallery/settings")
+async def gallery_save_settings(payload: GallerySettingsRequest):
+    resolved, sidecar_path = _gallery_to_sidecar(payload.saveDir)
+    if payload.maxDelay < payload.minDelay:
+        raise HTTPException(status_code=400, detail="最大等待时间不能小于最小等待时间")
+    body = payload.model_dump()
+    body["saveDir"] = sidecar_path
+    result = await _gallery_request("POST", "/api/settings", payload=body)
+    result["saveDir"] = str(resolved)
+    return result
+
+@app.get("/api/admin/gallery/dirs")
+async def gallery_dirs(path: str | None = Query(default=None, max_length=1024)):
+    resolved, sidecar_path = _gallery_to_sidecar(path)
+    data = await _gallery_request("GET", "/api/dirs", params={"path": sidecar_path})
+    root = _gallery_root()
+    dirs = [{"name": name, "path": str(resolved / name)} for name in data.get("dirs", [])]
+    return {"current": str(resolved), "parent": str(resolved.parent) if resolved != root else None, "directories": dirs}
+
+@app.post("/api/admin/gallery/mkdir")
+async def gallery_mkdir(payload: dict):
+    resolved, sidecar_path = _gallery_to_sidecar(str(payload.get("path") or ""))
+    name = str(payload.get("name", "")).strip()
+    if not name or name.startswith(".") or "/" in name or "\\" in name or ".." in name:
+        raise HTTPException(status_code=400, detail="文件夹名称不合法")
+    return await _gallery_request("POST", "/api/mkdir", payload={"path": sidecar_path, "name": name})
+
 
 # Persistent library snapshot: the Web UI reads SQLite immediately and never
 # waits for a NAS walk. A background worker refreshes the snapshot.

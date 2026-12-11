@@ -288,71 +288,92 @@ $("admin-library-rows").onclick=async e=>{
  await openComic(item);
 };
 
-// Gallery import UI preview only. These interactions modify local demo cards, not server jobs.
-const galleryDemoJobs=[
- {id:"1",title:"Sample Gallery — Illustration Collection",url:"e-hentai.org/g/123456/abcdef1234/",status:"running",done:32,total:50,message:"正在下载第 33 页"},
- {id:"2",title:"Sample Gallery — Art Book",url:"e-hentai.org/g/234567/bcdefa1234/",status:"done",done:84,total:84,message:"CBX 打包与校验通过"},
- {id:"3",title:"Sample Gallery — Doujin Works",url:"e-hentai.org/g/345678/cdefab1234/",status:"paused",done:9,total:48,message:"等待手动继续"}
-];
-const galleryStatusText={queued:"排队中",running:"下载中",paused:"已暂停",done:"已完成"};
+// Gallery import: ComicBox-owned UI connected to the existing GalleryToCbxWeb backend.
+let galleryJobs=[];
+let gallerySettings={saveDir:"/library/ComicBox-Imports",minDelay:2,maxDelay:5,deleteTemp:true,autoResumeMinutes:60};
+let galleryPollTimer=null;
+const galleryStatusText={queued:"排队中",running:"下载中",waiting:"限流等待",paused:"已暂停",done:"已完成",error:"发生错误"};
 function switchLibraryTab(tab){
  document.querySelectorAll("[data-library-tab]").forEach(b=>b.classList.toggle("active",b.dataset.libraryTab===tab));
  document.querySelectorAll("[data-library-panel]").forEach(p=>p.classList.toggle("active",p.dataset.libraryPanel===tab));
+ if(tab==="online")loadGalleryState();
 }
 document.querySelectorAll("[data-library-tab]").forEach(b=>b.onclick=()=>switchLibraryTab(b.dataset.libraryTab));
-function renderGalleryDemoJobs(){
- const list=$("gallery-job-list");if(!list)return;
- list.innerHTML="";
- galleryDemoJobs.forEach(job=>{
-  const card=document.createElement("article");card.className="admin-gallery-job";card.dataset.demoJob=job.id;
+function galleryMessage(text,error=false){const el=$("gallery-add-message");if(!el)return;el.textContent=text;el.className="admin-settings-message"+(error?" error":"");}
+function renderGalleryJobs(){
+ const list=$("gallery-job-list");if(!list)return;list.replaceChildren();
+ if(!galleryJobs.length){const p=document.createElement("p");p.className="admin-muted";p.textContent="当前没有导入任务。粘贴 E-Hentai 画廊 URL 后添加任务。";list.append(p);}
+ galleryJobs.forEach(job=>{
+  const card=document.createElement("article");card.className="admin-gallery-job";card.dataset.jobId=job.id;
   const top=document.createElement("div");top.className="admin-gallery-job-top";
   const title=document.createElement("div");title.className="admin-gallery-job-title";
-  const name=document.createElement("b");name.textContent=job.title;
-  const url=document.createElement("small");url.textContent=job.url;
-  title.append(name,url);
-  const state=document.createElement("span");state.className="admin-job-state "+job.status;state.textContent=galleryStatusText[job.status]||job.status;
-  top.append(title,state);
+  const name=document.createElement("b");name.textContent=job.title||job.url||"正在解析画廊…";
+  const url=document.createElement("small");url.textContent=job.url||"";title.append(name,url);
+  const state=document.createElement("span");state.className="admin-job-state "+job.status;state.textContent=galleryStatusText[job.status]||job.status;top.append(title,state);
   const progress=document.createElement("div");progress.className="admin-gallery-progress";
-  const fill=document.createElement("span");fill.style.width=(job.total?Math.round(job.done*100/job.total):0)+"%";progress.append(fill);
+  const fill=document.createElement("span");fill.style.width=(job.total?Math.min(100,Math.round(job.done*100/job.total)):0)+"%";progress.append(fill);
   const meta=document.createElement("div");meta.className="admin-gallery-job-meta";
-  const count=document.createElement("span");count.textContent=`${job.done} / ${job.total||"?"} 页`;
-  const msg=document.createElement("span");msg.textContent=job.message;
+  const count=document.createElement("span");count.textContent=`${job.done||0} / ${job.total||"?"} 页`;
+  const msg=document.createElement("span");msg.textContent=job.message||"等待处理";
   const actions=document.createElement("div");actions.className="admin-gallery-actions";
-  if(job.status==="running"||job.status==="queued"){const b=document.createElement("button");b.dataset.galleryAction="pause";b.textContent="暂停";actions.append(b);}
-  if(job.status==="paused"){const b=document.createElement("button");b.dataset.galleryAction="resume";b.textContent="继续";actions.append(b);}
-  if(job.status!=="running"){const b=document.createElement("button");b.dataset.galleryAction="remove";b.textContent="移除";actions.append(b);}
+  if(job.status==="running"||job.status==="waiting"||job.status==="queued"){const b=document.createElement("button");b.dataset.galleryAction="pause";b.textContent="暂停";actions.append(b);}
+  if(job.status==="paused"||job.status==="error"){const b=document.createElement("button");b.dataset.galleryAction="resume";b.textContent="继续";actions.append(b);}
+  if(job.status!=="running"&&job.status!=="waiting"){const b=document.createElement("button");b.dataset.galleryAction="remove";b.textContent="移除记录";actions.append(b);}
   meta.append(count,msg,actions);card.append(top,progress,meta);list.append(card);
  });
- $("gallery-stat-total").textContent=galleryDemoJobs.length;
- $("gallery-stat-running").textContent=galleryDemoJobs.filter(x=>x.status==="running").length;
- $("gallery-stat-done").textContent=galleryDemoJobs.filter(x=>x.status==="done").length;
- $("gallery-stat-paused").textContent=galleryDemoJobs.filter(x=>x.status==="paused"||x.status==="queued").length;
+ $("gallery-stat-total").textContent=galleryJobs.length;
+ $("gallery-stat-running").textContent=galleryJobs.filter(x=>x.status==="running"||x.status==="waiting").length;
+ $("gallery-stat-done").textContent=galleryJobs.filter(x=>x.status==="done").length;
+ $("gallery-stat-paused").textContent=galleryJobs.filter(x=>["paused","queued","error"].includes(x.status)).length;
 }
-$("gallery-add-job").onclick=()=>{
- const input=$("gallery-url"),message=$("gallery-add-message"),url=input.value.trim();
- if(!url){message.textContent="请先输入画廊 URL。";message.className="admin-settings-message error";return;}
- if(!/^https?:\/\//i.test(url)){message.textContent="请输入完整的 http:// 或 https:// 画廊地址。";message.className="admin-settings-message error";return;}
- const id=String(Date.now());
- galleryDemoJobs.unshift({id,title:"新建导入任务（演示）",url:url.replace(/^https?:\/\//i,""),status:"queued",done:0,total:0,message:"等待后续接入下载服务"});
- input.value="";renderGalleryDemoJobs();
- message.textContent="已添加到本地 UI 演示队列。当前不会连接网站或下载图片。";
- message.className="admin-settings-message";
+async function loadGalleryState(){
+ try{
+  const r=await api("/api/admin/gallery/state"),data=await r.json();
+  galleryJobs=data.jobs||[];gallerySettings=data.settings||gallerySettings;
+  $("gallery-output-path").value=gallerySettings.saveDir||"/library/ComicBox-Imports";
+  $("gallery-setting-output").textContent=gallerySettings.saveDir||"/library/ComicBox-Imports";
+  $("gallery-setting-delay").textContent=`${gallerySettings.minDelay}–${gallerySettings.maxDelay} 秒`;
+  $("gallery-setting-resume").textContent=gallerySettings.autoResumeMinutes?`${gallerySettings.autoResumeMinutes} 分钟` : "手动继续";
+  $("gallery-setting-temp").textContent=gallerySettings.deleteTemp?"验证成功后删除":"保留临时文件";
+  $("gallery-service-status").textContent="● 导入服务已连接";
+  renderGalleryJobs();
+  if(galleryPollTimer)clearTimeout(galleryPollTimer);
+  if(galleryJobs.some(x=>["queued","running","waiting"].includes(x.status)))galleryPollTimer=setTimeout(loadGalleryState,2500);
+ }catch(err){
+  $("gallery-service-status").textContent="● 导入服务不可用";
+  galleryMessage("无法连接在线画廊导入服务："+(err.message||err),true);
+  if(galleryPollTimer)clearTimeout(galleryPollTimer);
+  galleryPollTimer=setTimeout(loadGalleryState,10000);
+ }
+}
+async function saveGallerySettings(){
+ const body={...gallerySettings,saveDir:$("gallery-output-path").value.trim()||"/library/ComicBox-Imports"};
+ try{const r=await api("/api/admin/gallery/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});gallerySettings=await r.json();galleryMessage("导入设置已保存。输出目录权限和路径范围检查通过。");await loadGalleryState();return true;}
+ catch(err){galleryMessage("保存设置失败："+(err.message||err),true);return false;}
+}
+$("gallery-save-settings").onclick=saveGallerySettings;
+$("gallery-add-job").onclick=async()=>{
+ const input=$("gallery-url"),url=input.value.trim();
+ if(!url){galleryMessage("请先输入画廊 URL。",true);return;}
+ if(!/^https?:\/\/(?:www\.)?e-hentai\.org\/g\/\d+\/[0-9a-f]+\/?(?:\?.*)?$/i.test(url)){galleryMessage("目前只支持 E-Hentai 画廊地址。",true);return;}
+ try{
+  if(!await saveGallerySettings())return;
+  const r=await api("/api/admin/gallery/jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});
+  const job=await r.json();input.value="";galleryMessage("已添加真实下载任务："+(job.title||job.url));await loadGalleryState();
+ }catch(err){galleryMessage("添加任务失败："+(err.message||err),true);}
 };
-$("gallery-job-list").onclick=e=>{
+$("gallery-job-list").onclick=async e=>{
  const b=e.target.closest("button[data-gallery-action]");if(!b)return;
- const card=b.closest("[data-demo-job]"),job=galleryDemoJobs.find(x=>x.id===card?.dataset.demoJob);if(!job)return;
- const action=b.dataset.galleryAction;
- if(action==="pause"){job.status="paused";job.message="演示状态：已暂停";}
- else if(action==="resume"){job.status="queued";job.message="演示状态：等待队列执行";}
- else if(action==="remove"){const i=galleryDemoJobs.indexOf(job);if(i>=0)galleryDemoJobs.splice(i,1);}
- renderGalleryDemoJobs();
+ const card=b.closest("[data-job-id]"),id=card?.dataset.jobId,action=b.dataset.galleryAction;if(!id)return;
+ b.disabled=true;
+ try{await api(`/api/admin/gallery/jobs/${encodeURIComponent(id)}/${action}`,{method:"POST"});await loadGalleryState();}
+ catch(err){galleryMessage("任务操作失败："+(err.message||err),true);b.disabled=false;}
 };
-$("gallery-clear-done").onclick=()=>{
- for(let i=galleryDemoJobs.length-1;i>=0;i--)if(galleryDemoJobs[i].status==="done")galleryDemoJobs.splice(i,1);
- renderGalleryDemoJobs();
+$("gallery-clear-done").onclick=async()=>{
+ const done=galleryJobs.filter(x=>x.status==="done");
+ for(const job of done){try{await api(`/api/admin/gallery/jobs/${encodeURIComponent(job.id)}/remove`,{method:"POST"});}catch{}}
+ await loadGalleryState();
 };
-renderGalleryDemoJobs();
-
 // Admin UI preview: page navigation only; all displayed values are mock data.
 const adminTitles={dashboard:["仪表盘","漫画库与服务运行情况总览"],library:["漫画库管理","漫画资源位置与格式概览"],folders:["目录管理","查看漫画库目录结构"],scan:["扫描与索引","扫描任务与索引状态"],database:["数据库管理","数据库连接与存储信息"],system:["系统状态","服务运行环境与资源信息"],logs:["系统日志","查看服务事件与运行日志"],settings:["系统设置","ComicBox 基础配置" ]};
 function showAdminPage(name){const page=adminTitles[name]?name:"dashboard";document.querySelectorAll("[data-admin-page]").forEach(b=>b.classList.toggle("active",b.dataset.adminPage===page));document.querySelectorAll("[data-admin-panel]").forEach(x=>x.classList.toggle("active",x.dataset.adminPanel===page));$("admin-page-title").textContent=adminTitles[page][0];$("admin-page-description").textContent=adminTitles[page][1];if(page==="settings")loadAdminSettings();if(page==="library")loadAdminLibrary();}
@@ -411,7 +432,7 @@ async function loadAdminPickerDirectory(path){
 $("admin-browse-library-root").onclick=async()=>{
  adminPickerTarget="settings";
  $("admin-directory-picker").hidden=false;
- const initial=$("setting-library-input").value.trim()||$("setting-library-root").textContent||"/library";
+ const initial=$("setting-library-input").value.trim()||"/library/ComicBox-Imports";
  await loadAdminPickerDirectory(initial);
 };
 $("admin-picker-close").onclick=()=>$("admin-directory-picker").hidden=true;
@@ -419,7 +440,7 @@ $("admin-directory-picker").onclick=e=>{if(e.target.id==="admin-directory-picker
 $("gallery-browse-output").onclick=async()=>{
  adminPickerTarget="gallery-output";
  $("admin-directory-picker").hidden=false;
- const initial=$("gallery-output-path").value.trim()||$("setting-library-root").textContent||"/library";
+ const initial=$("gallery-output-path").value.trim()||"/library/ComicBox-Imports";
  await loadAdminPickerDirectory(initial);
 };
 $("admin-picker-confirm").onclick=()=>{

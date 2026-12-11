@@ -10,10 +10,11 @@ import httpx
 from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from .config import settings
+from . import security
 
 # Original Docker-mounted library root; never widen this boundary after UI path changes.
 _CONFIGURED_LIBRARY_MOUNT_ROOT = settings.library_root.resolve()
@@ -29,6 +30,104 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+# First-run administrator bootstrap. The temporary password is emitted once at
+# process initialization; persistent admin state prevents regeneration on restart.
+_INITIAL_ADMIN_PASSWORD = security.initialize_admin()
+if _INITIAL_ADMIN_PASSWORD:
+    print("\n========== COMICBOX ADMIN INITIAL PASSWORD (SHOW ONCE) ==========")
+    print(_INITIAL_ADMIN_PASSWORD)
+    print("Log in to the administration area and change this password immediately.")
+    print("===============================================================\n", flush=True)
+
+@app.middleware("http")
+async def protect_admin_api(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/admin/") and not path.startswith("/api/admin/auth/"):
+        status = security.admin_status(request.cookies.get(security.COOKIE_NAME))
+        if not status["authenticated"]:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": "管理员登录已失效"}, status_code=401)
+        if status["must_change_password"]:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": "首次登录必须修改管理员密码"}, status_code=403)
+    return await call_next(request)
+
+@app.get("/api/admin/auth/status")
+async def admin_auth_status(request: Request):
+    return security.admin_status(request.cookies.get(security.COOKIE_NAME))
+
+@app.post("/api/admin/auth/login")
+async def admin_auth_login(payload: dict):
+    password = str(payload.get("password", ""))
+    token = security.login(password)
+    if not token:
+        raise HTTPException(status_code=401, detail="管理员密码不正确")
+    from fastapi.responses import JSONResponse
+    response = JSONResponse(security.admin_status(token))
+    response.set_cookie(security.COOKIE_NAME, token, httponly=True, secure=(request.url.scheme == "https"),
+                        samesite="strict", max_age=security.SESSION_TTL, path="/")
+    return response
+
+@app.post("/api/admin/auth/logout")
+async def admin_auth_logout(request: Request):
+    security.logout(request.cookies.get(security.COOKIE_NAME))
+    from fastapi.responses import JSONResponse
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(security.COOKIE_NAME, path="/", samesite="strict")
+    return response
+
+@app.post("/api/admin/auth/change-password")
+async def admin_auth_change_password(payload: dict, request: Request):
+    try:
+        security.change_password(str(payload.get("current_password", "")),
+                                 str(payload.get("new_password", "")))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    security.logout(request.cookies.get(security.COOKIE_NAME))
+    return {"ok": True, "login_required": True}
+
+@app.get("/api/admin/gtb/connection")
+async def admin_gtb_connection():
+    connection = security.get_gtb_connection()
+    if not connection:
+        return {"paired": False, "status": "unpaired"}
+    return {"paired": True, "status": connection["status"], "base_url": connection["base_url"],
+            "connected_at": connection["connected_at"], "last_checked_at": connection["last_checked_at"]}
+
+@app.post("/api/admin/gtb/test")
+async def admin_gtb_test(payload: dict):
+    from urllib.parse import urlparse
+    url = str(payload.get("base_url", "")).rstrip("/")
+    token = str(payload.get("token", ""))
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise HTTPException(status_code=400, detail="GTB 地址格式不正确")
+    if len(token) < 32:
+        raise HTTPException(status_code=400, detail="GTB Token 至少需要 32 个字符")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+            response = await client.get(url + "/api/service/health",
+                                        headers={"X-GTB-Service-Token": token})
+        if response.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"GTB 认证或健康检查失败：HTTP {response.status_code}")
+        data = response.json()
+        return {"valid": True, "service": data.get("service", "gallerytocbx"),
+                "version": data.get("api_version", "unknown")}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"无法连接 GTB：{exc}") from exc
+
+@app.post("/api/admin/gtb/connect")
+async def admin_gtb_connect(payload: dict):
+    result = await admin_gtb_test(payload)
+    security.save_gtb_connection(str(payload["base_url"]), str(payload["token"]))
+    return {"paired": True, **result}
+
+@app.post("/api/admin/gtb/disconnect")
+async def admin_gtb_disconnect():
+    security.clear_gtb_connection()
+    return {"paired": False}
 
 
 # GTB is a separate private service. CBWeb is the only browser-facing UI.
@@ -81,13 +180,16 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 async def _gallery_request(method: str, path: str, *, params=None, payload=None):
-    if len(_GALLERY_TOKEN) < 32:
+    saved = security.get_gtb_connection()
+    token = saved["token"] if saved else _GALLERY_TOKEN
+    base_url = saved["base_url"] if saved else _GALLERY_URL
+    if len(token) < 32:
         raise HTTPException(status_code=503, detail="CBWeb 与 GTB 的服务间 Token 尚未配置")
     try:
         async with httpx.AsyncClient(timeout=_gallery_client_timeout) as client:
             response = await client.request(
-                method, _GALLERY_URL + path, params=params, json=payload,
-                headers={"X-GTB-Service-Token": _GALLERY_TOKEN},
+                method, base_url + path, params=params, json=payload,
+                headers={"X-GTB-Service-Token": token},
             )
         try:
             data = response.json()

@@ -72,6 +72,25 @@ def resolve_comic_uuid(
             return row[0]
 
         fingerprint = _fingerprint(path)
+        # A CBX manifest edit changes the archive fingerprint while its embedded
+        # comic_id remains authoritative. Refresh that identity row in place.
+        if normalized_embedded:
+            embedded_row = connection.execute(
+                "SELECT fingerprint FROM comic_identity WHERE comic_uuid = ?",
+                (normalized_embedded,),
+            ).fetchone()
+            if embedded_row:
+                collision = connection.execute(
+                    "SELECT comic_uuid FROM comic_identity WHERE fingerprint = ?",
+                    (fingerprint,),
+                ).fetchone()
+                if collision and collision[0] != normalized_embedded:
+                    raise ValueError("CBX 文件指纹已关联到其他漫画身份")
+                connection.execute(
+                    "UPDATE comic_identity SET fingerprint=?,last_path=?,file_size=?,mtime_ns=? WHERE comic_uuid=?",
+                    (fingerprint, path.as_posix(), stat.st_size, stat.st_mtime_ns, normalized_embedded),
+                )
+                return normalized_embedded
         row = connection.execute(
             "SELECT comic_uuid FROM comic_identity WHERE fingerprint = ?",
             (fingerprint,),

@@ -144,6 +144,43 @@ def list_library(root: Path, max_entries: int = 20000, database_path: Path | Non
             continue
     return sorted(items, key=lambda x: natural_key(x["title"]))
 
+
+def find_folder_cover(root: Path, folder: str) -> Path | None:
+    """Return the preferred cover image directly inside a library folder."""
+    if not folder or "\\" in folder:
+        return None
+    relative = PurePosixPath(folder)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    directory = (root / Path(*relative.parts)).resolve()
+    try:
+        directory.relative_to(root.resolve())
+    except ValueError:
+        return None
+    if not directory.is_dir():
+        return None
+    candidates = {}
+    try:
+        for entry in directory.iterdir():
+            if not entry.is_file() or entry.suffix.lower() not in IMAGE_EXTENSIONS:
+                continue
+            stem = entry.stem.casefold()
+            if stem == "cover":
+                rank = 0
+            elif re.fullmatch(r"cover[1-9][0-9]*", stem):
+                rank = int(stem[5:])
+            else:
+                continue
+            candidates.setdefault(rank, []).append(entry)
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    # Stable extension preference when several formats exist for one cover number.
+    ext_order = {".jpg": 0, ".jpeg": 1, ".png": 2, ".webp": 3, ".gif": 4, ".bmp": 5}
+    rank = min(candidates)
+    return sorted(candidates[rank], key=lambda x: (ext_order.get(x.suffix.lower(), 99), x.name.casefold()))[0]
+
 def get_page(root: Path, comic_id: str, page_number: int, max_entries: int = 20000) -> tuple[bytes, str]:
     if not comic_id or "\\" in comic_id:
         raise FileNotFoundError

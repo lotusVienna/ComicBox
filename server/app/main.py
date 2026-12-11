@@ -2,7 +2,9 @@ import zipfile
 import sqlite3
 import time
 import json
+import os
 import threading
+import httpx
 from pydantic import BaseModel, Field
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
@@ -10,7 +12,11 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from .config import settings
-from .library import get_page, inspect_archive, classify_comic, _archives, natural_key
+
+# Original Docker-mounted library root; never widen this boundary after UI path changes.
+_CONFIGURED_LIBRARY_MOUNT_ROOT = settings.library_root.resolve()
+from .library import get_page, inspect_archive, classify_comic, _archives, natural_key, find_folder_cover
+from .cbx_metadata import update_cbx_manifest, sanitize_changes
 
 app = FastAPI(title="ComicBox Server", version="1.0.0-alpha.1",
               description="Read-only ComicBox library API")
@@ -21,6 +27,128 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+# GalleryToCbxWeb backend bridge. The existing ComicBox Admin UI remains the only UI.
+# The downloader receives a dedicated host bind mount, never the whole library RW.
+_GALLERY_URL = os.environ.get("COMICBOX_GALLERY_WORKER_URL", "http://127.0.0.1:8781").rstrip("/")
+_GALLERY_OUTPUT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_OUTPUT_ROOT", str(settings.library_root / "ComicBox-Imports"))).expanduser()
+_gallery_client_timeout = httpx.Timeout(20.0, connect=5.0)
+_gallery_completed_seen: set[str] = set()
+
+def _gallery_root() -> Path:
+    library_root = settings.library_root.resolve()
+    root = _GALLERY_OUTPUT_ROOT.resolve()
+    try:
+        root.relative_to(library_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="画廊输出根目录必须位于当前漫画库内") from exc
+    if not root.is_dir():
+        raise HTTPException(status_code=503, detail="画廊专用输出目录不可用；请先创建并挂载 ComicBox-Imports 目录")
+    return root
+
+def _gallery_to_sidecar(path_value: str | None) -> tuple[Path, str]:
+    root = _gallery_root()
+    candidate = Path(path_value or str(root)).expanduser()
+    try:
+        resolved = candidate.resolve(strict=True)
+        relative = resolved.relative_to(root)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="输出目录必须位于专用 ComicBox-Imports 目录内") from exc
+    if not resolved.is_dir():
+        raise HTTPException(status_code=400, detail="输出路径不是目录")
+    sidecar_path = "/imports" if str(relative) == "." else "/imports/" + relative.as_posix()
+    return resolved, sidecar_path
+
+def _sidecar_to_gallery(path_value: str | None) -> str:
+    root = _gallery_root()
+    raw = str(path_value or "/imports")
+    if raw == "/imports":
+        return str(root)
+    if raw.startswith("/imports/"):
+        return str(root / raw[len("/imports/"):])
+    return str(root)
+
+async def _gallery_request(method: str, path: str, *, params=None, payload=None):
+    try:
+        async with httpx.AsyncClient(timeout=_gallery_client_timeout) as client:
+            response = await client.request(method, _GALLERY_URL + path, params=params, json=payload)
+        try:
+            data = response.json()
+        except ValueError:
+            data = {"error": response.text[:1000]}
+        if response.status_code >= 400:
+            detail = data.get("error") or data.get("detail") or f"画廊服务返回 HTTP {response.status_code}"
+            raise HTTPException(status_code=response.status_code, detail=detail)
+        return data
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail=f"ComicBox 内置画廊引擎暂不可用：{exc}") from exc
+
+@app.get("/api/admin/gallery/state")
+async def gallery_state():
+    data = await _gallery_request("GET", "/api/state")
+    data["settings"]["saveDir"] = _sidecar_to_gallery(data["settings"].get("saveDir"))
+    data["dataDir"] = str(_gallery_root())
+    for job in data.get("jobs", []):
+        if job.get("output"):
+            job["output"] = _sidecar_to_gallery(job["output"]) if str(job["output"]).startswith("/imports") else job["output"]
+        if job.get("status") == "done" and job.get("id") not in _gallery_completed_seen:
+            # If another scan is running, retry on the next state poll instead of losing the refresh.
+            # Completed CBX files are already inside the library tree; refresh the index once.
+            if _start_library_refresh():
+                _gallery_completed_seen.add(job["id"])
+    return data
+
+class GalleryJobRequest(BaseModel):
+    url: str = Field(min_length=12, max_length=2048)
+
+class GallerySettingsRequest(BaseModel):
+    saveDir: str = Field(min_length=1, max_length=1024)
+    minDelay: int = Field(default=2, ge=1, le=120)
+    maxDelay: int = Field(default=5, ge=1, le=300)
+    deleteTemp: bool = True
+    autoResumeMinutes: int = Field(default=60, ge=0, le=1440)
+
+@app.post("/api/admin/gallery/jobs")
+async def gallery_add_job(payload: GalleryJobRequest):
+    if not __import__("re").fullmatch(r"https?://(?:www\.)?e-hentai\.org/g/\d+/[0-9a-f]+/?(?:\?.*)?", payload.url.strip(), __import__("re").I):
+        raise HTTPException(status_code=400, detail="目前只支持 E-Hentai 画廊地址")
+    _gallery_root()  # Fail early when the dedicated writable target is not mounted.
+    return await _gallery_request("POST", "/api/jobs", payload={"url": payload.url.strip()})
+
+@app.post("/api/admin/gallery/jobs/{job_id}/{action}")
+async def gallery_job_action(job_id: str, action: str):
+    if action not in {"pause", "resume", "remove"}:
+        raise HTTPException(status_code=400, detail="不支持的任务操作")
+    return await _gallery_request("POST", f"/api/jobs/{job_id}/{action}")
+
+@app.post("/api/admin/gallery/settings")
+async def gallery_save_settings(payload: GallerySettingsRequest):
+    resolved, sidecar_path = _gallery_to_sidecar(payload.saveDir)
+    if payload.maxDelay < payload.minDelay:
+        raise HTTPException(status_code=400, detail="最大等待时间不能小于最小等待时间")
+    body = payload.model_dump()
+    body["saveDir"] = sidecar_path
+    result = await _gallery_request("POST", "/api/settings", payload=body)
+    result["saveDir"] = str(resolved)
+    return result
+
+@app.get("/api/admin/gallery/dirs")
+async def gallery_dirs(path: str | None = Query(default=None, max_length=1024)):
+    resolved, sidecar_path = _gallery_to_sidecar(path)
+    data = await _gallery_request("GET", "/api/dirs", params={"path": sidecar_path})
+    root = _gallery_root()
+    dirs = [{"name": name, "path": str(resolved / name)} for name in data.get("dirs", [])]
+    return {"current": str(resolved), "parent": str(resolved.parent) if resolved != root else None, "directories": dirs}
+
+@app.post("/api/admin/gallery/mkdir")
+async def gallery_mkdir(payload: dict):
+    resolved, sidecar_path = _gallery_to_sidecar(str(payload.get("path") or ""))
+    name = str(payload.get("name", "")).strip()
+    if not name or name.startswith(".") or "/" in name or "\\" in name or ".." in name:
+        raise HTTPException(status_code=400, detail="文件夹名称不合法")
+    return await _gallery_request("POST", "/api/mkdir", payload={"path": sidecar_path, "name": name})
+
 
 # Persistent library snapshot: the Web UI reads SQLite immediately and never
 # waits for a NAS walk. A background worker refreshes the snapshot.
@@ -135,9 +263,38 @@ def _start_library_refresh() -> bool:
 
 @app.on_event("startup")
 def _startup_library_cache() -> None:
+    _load_runtime_config()
     _ensure_library_tables(settings.database_path)
     # Cached content is already available to /api/library before this scan ends.
     _start_library_refresh()
+
+@app.get("/api/admin/settings")
+def admin_settings():
+    """Return read-only runtime configuration for the local admin UI."""
+    library_root = settings.library_root
+    database_path = settings.database_path
+    try:
+        library_ok = library_root.is_dir()
+    except OSError:
+        library_ok = False
+    try:
+        database_exists = database_path.is_file()
+        database_size = database_path.stat().st_size if database_exists else 0
+    except OSError:
+        database_exists = False
+        database_size = 0
+    return {
+        "library_root": str(library_root),
+        "library_available": library_ok,
+        "database_path": str(database_path),
+        "database_exists": database_exists,
+        "database_size": database_size,
+        "host": settings.host,
+        "port": settings.port,
+        "max_archive_entries": settings.max_archive_entries,
+        "config_source": "environment",
+    }
+
 
 @app.get("/api/health")
 def health():
@@ -171,6 +328,108 @@ def refresh_library():
     items, cache_state = _cached_library(settings.database_path)
     return {"ok": True, "started": started, "scanning": True, "cached_count": len(items),
             "cache_updated_at": cache_state["last_scan"]}
+
+class LibraryRootUpdate(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+
+
+def _runtime_config_path() -> Path:
+    return settings.database_path.parent / "comicbox-runtime.json"
+
+
+def _load_runtime_config() -> None:
+    """Load persisted UI-managed settings, keeping the original mounted root as boundary."""
+    config_path = _runtime_config_path()
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+        mount_root = Path(data.get("library_mount_root") or _CONFIGURED_LIBRARY_MOUNT_ROOT).resolve()
+        selected_root = Path(data.get("library_root") or settings.library_root).resolve()
+        selected_root.relative_to(mount_root)
+        if selected_root.is_dir() and os.access(selected_root, os.R_OK | os.X_OK):
+            settings.library_root = selected_root
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return
+
+
+def _save_runtime_library_root(new_root: Path) -> None:
+    config_path = _runtime_config_path()
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        current = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        current = {}
+    mount_root = current.get("library_mount_root") or str(_CONFIGURED_LIBRARY_MOUNT_ROOT)
+    payload = {"library_mount_root": mount_root, "library_root": str(new_root)}
+    temp_path = config_path.with_suffix(".json.tmp")
+    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp_path.replace(config_path)
+
+
+@app.get("/api/admin/directories")
+def admin_directories(path: str | None = Query(default=None, max_length=1024)):
+    """List readable child directories within the original Docker library mount."""
+    mount_root = _CONFIGURED_LIBRARY_MOUNT_ROOT
+    candidate = Path(path).expanduser() if path else settings.library_root
+    try:
+        candidate = candidate.resolve(strict=True)
+        candidate.relative_to(mount_root)
+    except (OSError, ValueError):
+        raise HTTPException(status_code=400, detail="目录不存在，或超出已挂载漫画库范围")
+    if not candidate.is_dir() or not os.access(candidate, os.R_OK | os.X_OK):
+        raise HTTPException(status_code=400, detail="目录不可读取")
+    directories = []
+    try:
+        for child in candidate.iterdir():
+            try:
+                resolved = child.resolve(strict=True)
+                resolved.relative_to(mount_root)
+                if resolved.is_dir() and os.access(resolved, os.R_OK | os.X_OK):
+                    directories.append({"name": child.name, "path": str(resolved)})
+            except (OSError, ValueError):
+                continue
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail=f"无法读取目录：{exc}")
+    directories.sort(key=lambda item: item["name"].casefold())
+    parent = candidate.parent if candidate != mount_root else None
+    return {
+        "current": str(candidate),
+        "mount_root": str(mount_root),
+        "parent": str(parent) if parent else None,
+        "directories": directories,
+    }
+
+
+@app.post("/api/admin/library-root")
+def update_library_root(payload: LibraryRootUpdate):
+    """Change the active library directory within the existing Docker mount."""
+    candidate = Path(payload.path).expanduser()
+    if not candidate.is_absolute():
+        raise HTTPException(status_code=400, detail="请输入容器内的绝对路径")
+    try:
+        candidate = candidate.resolve(strict=True)
+    except OSError:
+        raise HTTPException(status_code=400, detail="目录不存在或无法访问")
+    try:
+        config_data = json.loads(_runtime_config_path().read_text(encoding="utf-8"))
+        mount_root = Path(config_data.get("library_mount_root") or _CONFIGURED_LIBRARY_MOUNT_ROOT).resolve()
+    except (OSError, json.JSONDecodeError, AttributeError):
+        mount_root = _CONFIGURED_LIBRARY_MOUNT_ROOT
+    try:
+        candidate.relative_to(mount_root)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"为保护容器安全，只能选择已挂载漫画目录 {mount_root} 内的路径")
+    if not candidate.is_dir() or not os.access(candidate, os.R_OK | os.X_OK):
+        raise HTTPException(status_code=400, detail="目标不是可读取的目录")
+    if _scan_lock.locked():
+        raise HTTPException(status_code=409, detail="当前正在扫描，请等待扫描完成后再更改路径")
+    try:
+        _save_runtime_library_root(candidate)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"保存配置失败：{exc}")
+    settings.library_root = candidate
+    _start_library_refresh()
+    return {"ok": True, "library_root": str(candidate), "scan_started": True}
+
 
 class ProgressUpdate(BaseModel):
     page: int = Field(ge=1, le=100000)
@@ -210,6 +469,116 @@ def save_progress(comic_id: str, payload: ProgressUpdate):
         pass
     return {"ok": True, "page": payload.page}
 
+
+
+class MetadataEdit(BaseModel):
+    changes: dict
+
+class BatchMetadataEdit(BaseModel):
+    comic_ids: list[str] = Field(min_length=1, max_length=100)
+    changes: dict
+    list_operations: dict = Field(default_factory=dict)
+
+def _resolve_cbx_path(comic_id: str) -> tuple[Path, Path, Path]:
+    root = settings.library_root.resolve()
+    if not comic_id or "\\" in comic_id:
+        raise HTTPException(status_code=400, detail="无效的漫画路径")
+    relative = Path(comic_id)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise HTTPException(status_code=400, detail="无效的漫画路径")
+    read_candidate = (root / relative).resolve()
+    try:
+        read_candidate.relative_to(root)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="漫画不存在")
+    if not read_candidate.is_file() or read_candidate.suffix.lower() != ".cbx":
+        raise HTTPException(status_code=400, detail="信息编辑目前只支持 CBX 文件")
+    if settings.library_write_root is None:
+        raise HTTPException(status_code=503, detail="漫画库当前为只读模式。请配置独立的 COMICBOX_LIBRARY_WRITE_ROOT 写入挂载后再编辑。")
+    write_root = settings.library_write_root.resolve()
+    write_candidate = (write_root / relative).resolve()
+    try:
+        write_candidate.relative_to(write_root)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="写入路径超出允许的漫画库范围")
+    if not write_candidate.is_file() or not read_candidate.samefile(write_candidate):
+        raise HTTPException(status_code=409, detail="读写挂载未指向同一个漫画文件，已拒绝修改")
+    return root, read_candidate, write_candidate
+
+def _sync_library_cache(candidate: Path, root: Path, manifest: dict) -> None:
+    _ensure_library_tables(settings.database_path)
+    rel = candidate.relative_to(root).as_posix()
+    item = inspect_archive(candidate, settings.max_archive_entries, settings.database_path)
+    item["id"] = rel
+    item["_absolute_path"] = str(candidate)
+    classify_comic(item, rel)
+    item.pop("_absolute_path", None)
+    with sqlite3.connect(str(settings.database_path), timeout=10) as db:
+        progress = db.execute("SELECT page,updated_at FROM reading_progress WHERE path=?", (str(candidate),)).fetchone()
+        item["last_page"] = int(progress[0]) if progress else 0
+        item["progress_updated"] = float(progress[1]) if progress else 0
+        st = candidate.stat()
+        item["modified_at"] = st.st_mtime
+        db.execute("INSERT OR REPLACE INTO library_cache(comic_path,payload,file_mtime,file_size,updated_at) VALUES(?,?,?,?,?)",
+                   (rel, json.dumps(item, ensure_ascii=False), st.st_mtime, st.st_size, time.time()))
+
+@app.patch("/api/comics/{comic_id:path}/metadata")
+def edit_comic_metadata(comic_id: str, payload: MetadataEdit):
+    root, read_candidate, write_candidate = _resolve_cbx_path(comic_id)
+    try:
+        manifest, backup = update_cbx_manifest(write_candidate, payload.changes, settings.database_path.parent / "cbx-backups", settings.max_archive_entries)
+        _sync_library_cache(read_candidate, root, manifest)
+        return {"ok": True, "comic_id": manifest.get("comic_id"), "metadata": manifest, "backup": Path(backup).name}
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=500, detail=f"CBX 保存失败：{exc}") from exc
+
+@app.post("/api/comics/metadata/batch")
+def batch_edit_comic_metadata(payload: BatchMetadataEdit):
+    try:
+        changes = sanitize_changes(payload.changes)
+        if set(payload.list_operations) - {"characters", "genres", "tags"} or any(v not in {"add", "remove", "replace"} for v in payload.list_operations.values()):
+            raise ValueError("批量标签操作只支持 add、remove 或 replace")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    results=[]
+    for comic_id in dict.fromkeys(payload.comic_ids):
+        try:
+            root, read_candidate, write_candidate = _resolve_cbx_path(comic_id)
+            per_comic_changes = dict(changes)
+            if payload.list_operations:
+                with zipfile.ZipFile(read_candidate, "r") as archive:
+                    current_manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+                for field, operation in payload.list_operations.items():
+                    if field not in changes: continue
+                    incoming = changes[field]
+                    existing = current_manifest.get(field, [])
+                    existing = existing if isinstance(existing, list) else []
+                    if operation == "add": per_comic_changes[field] = list(dict.fromkeys(existing + incoming))
+                    elif operation == "remove": per_comic_changes[field] = [value for value in existing if value not in set(incoming)]
+            manifest, backup = update_cbx_manifest(write_candidate, per_comic_changes, settings.database_path.parent / "cbx-backups", settings.max_archive_entries)
+            _sync_library_cache(read_candidate, root, manifest)
+            results.append({"id": comic_id, "ok": True, "backup": Path(backup).name})
+        except Exception as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            results.append({"id": comic_id, "ok": False, "error": detail})
+    succeeded=sum(1 for result in results if result["ok"])
+    return {"ok": succeeded == len(results), "total": len(results), "succeeded": succeeded, "failed": len(results)-succeeded, "results": results}
+
+
+@app.get("/api/folders/{folder:path}/cover")
+def folder_cover(folder: str):
+    root = settings.library_root.resolve()
+    cover = find_folder_cover(root, folder)
+    if cover is None:
+        raise HTTPException(status_code=404, detail="目录封面不存在")
+    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+            ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}.get(
+                cover.suffix.lower(), "application/octet-stream")
+    return Response(content=cover.read_bytes(), media_type=mime,
+                    headers={"Cache-Control": "private, max-age=300",
+                             "X-Content-Type-Options": "nosniff"})
 
 @app.get("/api/comics/{comic_id:path}/pages/{page_number}")
 def comic_page(comic_id: str, page_number: int):

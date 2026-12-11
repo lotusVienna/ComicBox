@@ -10,6 +10,7 @@ on:
       - "server-v*"
     paths:
       - "server/**"
+      - "gallerytocbx/**"
       - "docker-compose.yml"
       - ".github/workflows/docker.yml"
 
@@ -18,6 +19,7 @@ on:
       - main
     paths:
       - "server/**"
+      - "gallerytocbx/**"
       - "docker-compose.yml"
       - ".github/workflows/docker.yml"
 
@@ -95,7 +97,10 @@ jobs:
       - name: Build and publish Docker image
         uses: docker/build-push-action@v6
         with:
-          context: ./server
+          # Dockerfile COPY paths are repository-root-relative.
+          # Keep the build context at the repository root so server/ and
+          # gallerytocbx/ are both available to BuildKit.
+          context: .
           file: ./server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: >-

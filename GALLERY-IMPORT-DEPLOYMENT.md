@@ -27,6 +27,10 @@ chmod 0750 /mnt/MyCloudHome/Comics/ComicBox-Imports
 
 如果宿主机文件系统不支持 POSIX ownership，请按 iStoreOS 实际挂载方式设置 ACL/权限；不要扩大到父级漫画库目录。
 
+## GitHub Actions 构建上下文
+
+`.github/workflows/docker.yml` 使用仓库根目录 `context: .`，Dockerfile 保持 `file: ./server/Dockerfile`。这是必要配置：Dockerfile 从仓库根目录引用 `server/` 与 `gallerytocbx/`，不能将 `./server` 作为构建上下文。
+
 ## 构建和启动
 
 在包含本文件的项目根目录执行：

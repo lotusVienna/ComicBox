@@ -35,9 +35,12 @@ services:
     restart: unless-stopped
     environment:
       GTB_SERVICE_TOKEN: ${GTB_SERVICE_TOKEN:?Set GTB_SERVICE_TOKEN in .env}
+      APP_PASSWORD: ${GTB_APP_PASSWORD:?Set GTB_APP_PASSWORD in .env}
       DATA_DIR: /staging
       CONFIG_DIR: /config
       PORT: "8781"
+    ports:
+      - "${GTB_LAN_BIND_IP:?Set GTB_LAN_BIND_IP to the iStoreOS LAN IP}:8781:8781"
     volumes:
       - gtb_staging:/staging:rw
       - gtb_config:/config
@@ -54,7 +57,7 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 3
-    # Deliberately no ports: GTB is reachable only from the Docker network.
+    # Bind only to the iStoreOS LAN interface; do not bind 0.0.0.0 or publish via WAN.
 
 networks:
   comicbox-backend:

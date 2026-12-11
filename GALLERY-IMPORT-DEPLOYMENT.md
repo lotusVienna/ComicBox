@@ -32,3 +32,8 @@ GTB 不挂载 `/library`，因此无法直接改动正式漫画库。
 8. 检查 CBWeb 是否触发漫画库刷新。
 9. 重启 GTB，检查未完成任务是否恢复。
 10. 停止 GTB，确认 CBWeb 阅读和漫画管理仍可用。
+
+
+## GTB 独立管理网页（已恢复）
+
+GTB 管理网页通过 `GTB_LAN_BIND_IP` 绑定 iStoreOS 的 LAN IPv4 地址，访问 `http://<LAN-IP>:8781/`，使用 `GTB_APP_PASSWORD` 登录。不要将 8781 暴露到 WAN 或 Cloudflare Tunnel。CBWeb 后端继续使用 `GTB_SERVICE_TOKEN` 调用内部 API。

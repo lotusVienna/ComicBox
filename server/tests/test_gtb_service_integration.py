@@ -197,12 +197,9 @@ def test_service_status_polling_survives_removal_of_intro_banner():
     assert 'let galleryServiceConnected=false;' in js
 
 
-def test_gtb_modal_buttons_are_compact_and_equal_sized():
+def test_gtb_modal_buttons_are_compact_and_hover_tooltip_delay_is_one_second():
     css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
-    assert "width:96px;min-width:96px;height:34px" in css
-
-
-def test_online_import_hover_tooltip_uses_one_second_delay():
     js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
-    assert "},1000);" in js
-    assert "},2000);" not in js
+    assert 'width:96px;min-width:96px;height:34px' in css
+    assert '},1000);' in js
+    assert '},2000);' not in js

@@ -109,4 +109,27 @@ def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
 
 def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
     html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    assert "gtb-token-v1.2.1" in html
+    assert "gtb-token-v1.3" in html
+
+
+def test_gallery_state_preserves_gtb_configured_save_directory():
+    source = (Path(__file__).parents[1] / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'data["settings"]["gtbSaveDir"] = gtb_save_dir' in source
+    assert 'data["settings"]["saveDir"] = _sidecar_to_gallery(gtb_save_dir)' in source
+
+
+def test_gallery_ui_uses_gtb_settings_and_has_no_local_output_picker():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    app_js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert "<h2>设置预览</h2>" in html
+    assert 'id="gallery-output-path"' not in html
+    assert 'id="gallery-browse-output"' not in html
+    assert 'id="gallery-save-settings"' not in html
+    assert 'gallerySettings.gtbSaveDir' in app_js
+    assert 'saveGallerySettings()' not in app_js
+
+
+def test_gallery_output_path_is_not_sent_from_browser_on_job_creation():
+    app_js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'body:JSON.stringify({url})' in app_js
+    assert 'gallery-output-path' not in app_js

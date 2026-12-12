@@ -46,7 +46,7 @@
       <section class="admin-panel-page" data-admin-panel="library">
         <div class="admin-library-tabs" role="tablist" aria-label="漫画库管理功能">
           <button class="admin-library-tab active" data-library-tab="local" type="button">本地漫画库</button>
-          <button class="admin-library-tab" data-library-tab="online" type="button"><span>⇩</span> 在线画廊导入 <em>新功能预览</em></button>
+          <button class="admin-library-tab" data-library-tab="online" type="button"><span>⇩</span> 在线画廊导入</button>
         </div>
         <div class="admin-library-subpanel active" data-library-panel="local">
           <div class="admin-library-toolbar">
@@ -96,11 +96,6 @@
             <div class="admin-card-heading"><div><h2>添加导入任务</h2><p>复用 GalleryToCbxWeb 下载核心，由 ComicBox 后台统一管理任务</p></div><span class="admin-mini-icon">↗</span></div>
             <label class="admin-online-label" for="gallery-url">画廊 URL</label>
             <div class="admin-online-url-row"><input id="gallery-url" type="url" placeholder="粘贴画廊地址，例如 https://e-hentai.org/g/…/…" autocomplete="off"><button id="gallery-add-job" class="admin-action-button primary-action" type="button">＋ 添加任务</button></div>
-            <div class="admin-gallery-output">
-              <label class="admin-online-label" for="gallery-output-path">CBX 输出目录</label>
-              <div class="admin-gallery-output-row"><input id="gallery-output-path" type="text" value="/library/ComicBox-Imports" readonly><button id="gallery-browse-output" class="admin-action-button" type="button">选择目录</button></div>
-              <small>仅允许选择 ComicBox-Imports 专用目录及其子目录；下载器无法写入漫画库其他位置。</small>
-            </div>
             <div class="admin-online-hint">当前复用的下载器支持 E-Hentai 画廊页面；ExHentai 和其他站点暂不支持。</div>
             <div id="gallery-add-message" class="admin-settings-message" role="status">正在读取导入服务状态…</div>
           </div>
@@ -115,14 +110,14 @@
             <div id="gallery-job-list" class="admin-gallery-job-list"><p class="admin-muted">正在读取任务队列…</p></div>
           </div>
           <div class="admin-card admin-gallery-settings">
-            <div class="admin-card-heading"><div><h2>导入设置预览</h2><p>当前下载器实际使用的参数</p></div><span class="admin-mini-icon">⚙</span></div>
+            <div class="admin-card-heading"><div><h2>设置预览</h2><p>以下参数直接读取 GTB 当前下载设置；请在 GTB 管理页面修改。</p></div></div>
             <div class="admin-gallery-settings-grid">
-              <div><b>输出目录</b><small>当前任务生成 CBX 的保存位置</small><code id="gallery-setting-output">读取中…</code></div>
-              <div><b>图片间隔</b><small>每页下载之间的随机等待</small><code id="gallery-setting-delay">读取中…</code></div>
-              <div><b>限流后自动继续</b><small>触发限流后的等待时间</small><code id="gallery-setting-resume">读取中…</code></div>
-              <div><b>临时文件</b><small>CBX 验证成功后清理下载缓存</small><code id="gallery-setting-temp">读取中…</code></div>
+              <div><b>输出目录</b><small>GTB 下载任务配置的保存目录</small><code id="gallery-setting-output">读取中…</code></div>
+              <div><b>图片间隔</b><small>GTB 设置的图片下载间隔</small><code id="gallery-setting-delay">读取中…</code></div>
+              <div><b>限流后自动继续</b><small>GTB 设置的限流自动恢复时间</small><code id="gallery-setting-resume">读取中…</code></div>
+              <div><b>临时文件</b><small>GTB 设置的临时文件处理策略</small><code id="gallery-setting-temp">读取中…</code></div>
             </div>
-            <button id="gallery-save-settings" class="admin-action-button" type="button">保存导入设置</button>
+            
           </div>
         </div>
       </section>
@@ -174,4 +169,4 @@
     <footer class="admin-picker-footer"><span id="admin-picker-selected">尚未选择目录</span><button id="admin-picker-confirm" class="admin-action-button" type="button" disabled>选择此目录</button></footer>
   </section>
 </div>
-<script src="/app.js?v=gtb-token-v1.2.1" defer></script></body></html>
+<script src="/app.js?v=gtb-token-v1.3" defer></script></body></html>

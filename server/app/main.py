@@ -188,7 +188,11 @@ def _promote_gallery_output(output_path: str) -> str | None:
 @app.get("/api/admin/gallery/state")
 async def gallery_state():
     data = await _gallery_request("GET", "/api/v1/state")
-    data["settings"]["saveDir"] = _sidecar_to_gallery(data["settings"].get("saveDir"))
+    # Keep the GTB-configured path as the user-facing source of truth.
+    # Convert a separate copy only for ComicBox's internal file promotion.
+    gtb_save_dir = str(data.get("settings", {}).get("saveDir") or "/staging")
+    data["settings"]["gtbSaveDir"] = gtb_save_dir
+    data["settings"]["saveDir"] = _sidecar_to_gallery(gtb_save_dir)
     data["dataDir"] = str(_gallery_root())
     for job in data.get("jobs", []):
         if job.get("output"):

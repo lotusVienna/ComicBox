@@ -330,8 +330,7 @@ async function loadGalleryState(){
  try{
   const r=await api("/api/admin/gallery/state"),data=await r.json();
   galleryJobs=data.jobs||[];gallerySettings=data.settings||gallerySettings;
-  $("gallery-output-path").value=gallerySettings.saveDir||"/library/ComicBox-Imports";
-  $("gallery-setting-output").textContent=gallerySettings.saveDir||"/library/ComicBox-Imports";
+  $("gallery-setting-output").textContent=gallerySettings.gtbSaveDir||gallerySettings.saveDir||"GTB 未返回保存目录";
   $("gallery-setting-delay").textContent=`${gallerySettings.minDelay}–${gallerySettings.maxDelay} 秒`;
   $("gallery-setting-resume").textContent=gallerySettings.autoResumeMinutes?`${gallerySettings.autoResumeMinutes} 分钟` : "手动继续";
   $("gallery-setting-temp").textContent=gallerySettings.deleteTemp?"验证成功后删除":"保留临时文件";
@@ -346,18 +345,11 @@ async function loadGalleryState(){
   galleryPollTimer=setTimeout(loadGalleryState,10000);
  }
 }
-async function saveGallerySettings(){
- const body={...gallerySettings,saveDir:$("gallery-output-path").value.trim()||"/library/ComicBox-Imports"};
- try{const r=await api("/api/admin/gallery/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});gallerySettings=await r.json();galleryMessage("导入设置已保存。输出目录权限和路径范围检查通过。");await loadGalleryState();return true;}
- catch(err){galleryMessage("保存设置失败："+(err.message||err),true);return false;}
-}
-$("gallery-save-settings").onclick=saveGallerySettings;
 $("gallery-add-job").onclick=async()=>{
  const input=$("gallery-url"),url=input.value.trim();
  if(!url){galleryMessage("请先输入画廊 URL。",true);return;}
  if(!/^https?:\/\/(?:www\.)?e-hentai\.org\/g\/\d+\/[0-9a-f]+\/?(?:\?.*)?$/i.test(url)){galleryMessage("目前只支持 E-Hentai 画廊地址。",true);return;}
  try{
-  if(!await saveGallerySettings())return;
   const r=await api("/api/admin/gallery/jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url})});
   const job=await r.json();input.value="";galleryMessage("已添加真实下载任务："+(job.title||job.url));await loadGalleryState();
  }catch(err){galleryMessage("添加任务失败："+(err.message||err),true);}
@@ -437,23 +429,12 @@ $("admin-browse-library-root").onclick=async()=>{
 };
 $("admin-picker-close").onclick=()=>$("admin-directory-picker").hidden=true;
 $("admin-directory-picker").onclick=e=>{if(e.target.id==="admin-directory-picker")$("admin-directory-picker").hidden=true;};
-$("gallery-browse-output").onclick=async()=>{
- adminPickerTarget="gallery-output";
- $("admin-directory-picker").hidden=false;
- const initial=$("gallery-output-path").value.trim()||"/library/ComicBox-Imports";
- await loadAdminPickerDirectory(initial);
-};
+
 $("admin-picker-confirm").onclick=()=>{
  if(!adminPickerSelected)return;
- if(adminPickerTarget==="gallery-output"){
-  $("gallery-output-path").value=adminPickerSelected;
-  $("gallery-add-message").textContent="已选择 CBX 输出目录："+adminPickerSelected+"。当前为 UI 预览，尚未写入文件。";
-  $("gallery-add-message").className="admin-settings-message";
- }else{
-  $("setting-library-input").value=adminPickerSelected;
-  $("admin-settings-message").textContent="已选择目录，请点击“应用路径”完成切换。";
-  $("admin-settings-message").className="admin-settings-message";
- }
+ $("setting-library-input").value=adminPickerSelected;
+ $("admin-settings-message").textContent="已选择目录，请点击“应用路径”完成切换。";
+ $("admin-settings-message").className="admin-settings-message";
  $("admin-directory-picker").hidden=true;
 };
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("admin-directory-picker").hidden)$("admin-directory-picker").hidden=true;});

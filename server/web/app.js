@@ -491,27 +491,27 @@ async function submitGtbPairing(save){
  const url=$("gtb-service-url").value.trim(),token=$("gtb-service-token").value;
  const message=$("gtb-connection-message"),button=$(save?"gtb-save-connection":"gtb-test-connection");
  if(!url||!token){message.textContent="请填写 GTB 服务地址和 Service Token。";message.className="admin-settings-message error";return;}
- button.disabled=true;button.textContent=save?"正在验证并保存…":"正在测试…";
+ button.disabled=true;button.classList.add("is-loading");button.textContent=save?"正在验证并保存…":"正在测试…";
  try{
   const endpoint=save?"/api/admin/gtb/connect":"/api/admin/gtb/test";
   const data=await(await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base_url:url,token})})).json();
   message.textContent=save?"GTB Token 验证成功，配对信息已安全保存。":"GTB 连接和 Token 验证成功。";
   message.className="admin-settings-message success";
-  if(save){$("gtb-service-token").value="";await loadGtbConnection();}
+  if(save){$("gtb-service-token").value="";await loadGtbConnection();await loadGalleryState();}
  }catch(err){message.textContent="GTB 连接失败："+err.message;message.className="admin-settings-message error";}
- finally{button.disabled=false;button.textContent=save?"验证并保存":"测试连接";}
+ finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=save?"验证并保存":"测试连接";}
 }
 $("gtb-test-connection").onclick=()=>submitGtbPairing(false);
 $("gtb-save-connection").onclick=()=>submitGtbPairing(true);
 $("gtb-disconnect").onclick=async()=>{
  const message=$("gtb-connection-message"),button=$("gtb-disconnect");
  if(!confirm("确定断开 GTB 配对？现有下载任务数据不会因此删除。"))return;
- button.disabled=true;
- try{await api("/api/admin/gtb/disconnect",{method:"POST"});$("gtb-service-token").value="";message.textContent="GTB 已断开配对。";message.className="admin-settings-message success";await loadGtbConnection();}
+ button.disabled=true;button.classList.add("is-loading");
+ try{await api("/api/admin/gtb/disconnect",{method:"POST"});$("gtb-service-token").value="";message.textContent="GTB 已断开配对。";message.className="admin-settings-message success";await loadGtbConnection();await loadGalleryState();}
  catch(err){message.textContent="断开失败："+err.message;message.className="admin-settings-message error";}
- finally{button.disabled=false;}
+ finally{button.disabled=false;button.classList.remove("is-loading");}
 };
-loadGtbConnection();
+loadGtbConnection().then(()=>loadGalleryState()).catch(()=>{});
 
 // Alpha 1.23: initialize the visible library view state before loading cached or fresh data.
 show("library-view");

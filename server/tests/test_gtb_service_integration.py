@@ -89,3 +89,24 @@ def test_gallery_request_uses_saved_token_and_v1_route(monkeypatch):
         "GET", "http://gallerytocbx:8781/api/v1/state",
         {"X-GTB-Service-Token": "S" * 40},
     )
+
+
+def test_gtb_pairing_refreshes_gallery_state_after_save():
+    app_js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'await loadGtbConnection();await loadGalleryState();' in app_js
+    assert 'loadGtbConnection().then(()=>loadGalleryState())' in app_js
+
+
+def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    for button_id in ("gtb-test-connection", "gtb-save-connection", "gtb-disconnect"):
+        assert f'id="{button_id}"' in html
+        assert f"#{button_id}" in css
+    assert "width:112px;min-width:112px;height:38px" in css
+    assert "@keyframes gtb-button-spin" in css
+
+
+def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    assert "gtb-token-v1.2.1" in html

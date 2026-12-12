@@ -491,3 +491,51 @@ body.drawer-open{overflow:hidden}
 
 /* Live gallery import service states */
 .admin-job-state.waiting{border-color:#765b2e;color:#f0c77a;background:#302819}.admin-job-state.error{border-color:#793b42;color:#ff9da5;background:#321f23}#gallery-service-status{white-space:nowrap}#gallery-save-settings{margin-top:12px}
+
+
+/* GTB pairing controls: equal geometry and clear interaction feedback */
+.admin-gtb-connection .admin-queue-tools{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.admin-gtb-connection #gtb-test-connection,
+.admin-gtb-connection #gtb-save-connection,
+.admin-gtb-connection #gtb-disconnect{
+  box-sizing:border-box;width:112px;min-width:112px;height:38px;
+  display:inline-flex;align-items:center;justify-content:center;
+  padding:0 10px;border-radius:8px;font-size:11px;line-height:1;
+  transition:transform .16s ease,background-color .18s ease,border-color .18s ease,
+             box-shadow .18s ease,opacity .18s ease;
+}
+.admin-gtb-connection #gtb-test-connection:hover,
+.admin-gtb-connection #gtb-save-connection:hover,
+.admin-gtb-connection #gtb-disconnect:hover{
+  transform:translateY(-1px);box-shadow:0 4px 12px rgba(0,0,0,.22);
+}
+.admin-gtb-connection #gtb-test-connection:active,
+.admin-gtb-connection #gtb-save-connection:active,
+.admin-gtb-connection #gtb-disconnect:active{
+  transform:translateY(1px) scale(.98);box-shadow:none;
+}
+.admin-gtb-connection #gtb-test-connection:focus-visible,
+.admin-gtb-connection #gtb-save-connection:focus-visible,
+.admin-gtb-connection #gtb-disconnect:focus-visible{
+  outline:2px solid #a99aff;outline-offset:2px;
+}
+.admin-gtb-connection #gtb-test-connection:disabled,
+.admin-gtb-connection #gtb-save-connection:disabled,
+.admin-gtb-connection #gtb-disconnect:disabled{
+  opacity:.55;cursor:wait;transform:none;box-shadow:none;
+}
+.admin-gtb-connection #gtb-test-connection.is-loading::before,
+.admin-gtb-connection #gtb-save-connection.is-loading::before{
+  content:"";width:11px;height:11px;margin-right:7px;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%;animation:gtb-button-spin .7s linear infinite;
+}
+@keyframes gtb-button-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){
+ .admin-gtb-connection #gtb-test-connection,
+ .admin-gtb-connection #gtb-save-connection,
+ .admin-gtb-connection #gtb-disconnect{transition:none}
+ .admin-gtb-connection #gtb-test-connection.is-loading::before,
+ .admin-gtb-connection #gtb-save-connection.is-loading::before{animation:none}
+}

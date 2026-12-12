@@ -108,13 +108,13 @@ async def admin_gtb_test(payload: dict):
         raise HTTPException(status_code=400, detail="GTB Token 至少需要 32 个字符")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
-            response = await client.get(url + "/api/service/health",
+            response = await client.get(url + "/api/v1/health",
                                         headers={"X-GTB-Service-Token": token})
         if response.status_code != 200:
             raise HTTPException(status_code=502, detail=f"GTB 认证或健康检查失败：HTTP {response.status_code}")
         data = response.json()
         return {"valid": True, "service": data.get("service", "gallerytocbx"),
-                "version": data.get("api_version", "unknown")}
+                "version": data.get("api_version", data.get("version", "unknown"))}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"无法连接 GTB：{exc}") from exc
 
@@ -132,7 +132,6 @@ async def admin_gtb_disconnect():
 
 # GTB is a separate private service. CBWeb is the only browser-facing UI.
 _GALLERY_URL = os.environ.get("COMICBOX_GTB_URL", "http://gtb:8781").rstrip("/")
-_GALLERY_TOKEN = os.environ.get("COMICBOX_GTB_SERVICE_TOKEN", "")
 _GALLERY_STAGING_ROOT = Path(os.environ.get("COMICBOX_GALLERY_STAGING_ROOT", "/staging")).expanduser()
 _GALLERY_IMPORT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_IMPORT_ROOT", "/imports")).expanduser()
 _gallery_client_timeout = httpx.Timeout(30.0, connect=5.0)
@@ -181,10 +180,12 @@ def _file_sha256(path: Path) -> str:
 
 async def _gallery_request(method: str, path: str, *, params=None, payload=None):
     saved = security.get_gtb_connection()
-    token = saved["token"] if saved else _GALLERY_TOKEN
-    base_url = saved["base_url"] if saved else _GALLERY_URL
+    if not saved:
+        raise HTTPException(status_code=503, detail="尚未在 CB Server 管理页面完成 GTB 配对")
+    token = saved["token"]
+    base_url = saved["base_url"]
     if len(token) < 32:
-        raise HTTPException(status_code=503, detail="CBWeb 与 GTB 的服务间 Token 尚未配置")
+        raise HTTPException(status_code=503, detail="已保存的 GTB Token 无效，请重新配对")
     try:
         async with httpx.AsyncClient(timeout=_gallery_client_timeout) as client:
             response = await client.request(
@@ -236,7 +237,7 @@ def _promote_gallery_output(output_path: str) -> str | None:
 
 @app.get("/api/admin/gallery/state")
 async def gallery_state():
-    data = await _gallery_request("GET", "/api/state")
+    data = await _gallery_request("GET", "/api/v1/state")
     data["settings"]["saveDir"] = _sidecar_to_gallery(data["settings"].get("saveDir"))
     data["dataDir"] = str(_gallery_root())
     for job in data.get("jobs", []):
@@ -271,13 +272,13 @@ async def gallery_add_job(payload: GalleryJobRequest):
     if not __import__("re").fullmatch(r"https?://(?:www\.)?e-hentai\.org/g/\d+/[0-9a-f]+/?(?:\?.*)?", payload.url.strip(), __import__("re").I):
         raise HTTPException(status_code=400, detail="目前只支持 E-Hentai 画廊地址")
     _gallery_root()  # Fail early when the dedicated writable target is not mounted.
-    return await _gallery_request("POST", "/api/jobs", payload={"url": payload.url.strip()})
+    return await _gallery_request("POST", "/api/v1/jobs", payload={"url": payload.url.strip()})
 
 @app.post("/api/admin/gallery/jobs/{job_id}/{action}")
 async def gallery_job_action(job_id: str, action: str):
     if action not in {"pause", "resume", "remove"}:
         raise HTTPException(status_code=400, detail="不支持的任务操作")
-    return await _gallery_request("POST", f"/api/jobs/{job_id}/{action}")
+    return await _gallery_request("POST", f"/api/v1/jobs/{job_id}/{action}")
 
 @app.post("/api/admin/gallery/settings")
 async def gallery_save_settings(payload: GallerySettingsRequest):
@@ -286,7 +287,7 @@ async def gallery_save_settings(payload: GallerySettingsRequest):
         raise HTTPException(status_code=400, detail="最大等待时间不能小于最小等待时间")
     body = payload.model_dump()
     body["saveDir"] = sidecar_path
-    result = await _gallery_request("POST", "/api/settings", payload=body)
+    result = await _gallery_request("POST", "/api/v1/settings", payload=body)
     result["saveDir"] = str(resolved)
     return result
 

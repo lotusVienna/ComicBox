@@ -288,6 +288,41 @@ $("admin-library-rows").onclick=async e=>{
  await openComic(item);
 };
 
+// GTB Service Token pairing. The plaintext token is kept only in this input
+// until submission; it is never stored in browser storage or returned by APIs.
+function gtbMessage(text,error=false){const el=$("gtb-connection-message");if(!el)return;el.textContent=text;el.className="admin-settings-message"+(error?" error":" success")}
+async function loadGtbConnection(){
+ try{
+  const data=await(await api("/api/admin/gtb/connection")).json();
+  $("gtb-connection-status").textContent=data.paired?"● 已配对":"● 未配对";
+  $("gtb-base-url").value=data.base_url||"";
+  $("gtb-service-token").value="";
+  $("gtb-service-token").placeholder=data.paired?"已安全保存；如需更换请输入新 Token":"粘贴 GTB 管理页面生成的 Token";
+  $("gtb-disconnect").disabled=!data.paired;
+  gtbMessage(data.paired?`已保存连接：${data.base_url}。Token 不会回传浏览器。`:"尚未配对 GTB 服务。");
+ }catch(err){$("gtb-connection-status").textContent="连接状态不可读取";gtbMessage(err.message||String(err),true)}
+}
+async function submitGtbPairing(save){
+ const base_url=$("gtb-base-url").value.trim(),token=$("gtb-service-token").value;
+ if(!base_url||!token){gtbMessage("请输入 GTB 服务地址和 Service Token。",true);return}
+ const button=$(save?"gtb-save-connection":"gtb-test-connection");button.disabled=true;
+ try{
+  const r=await api(`/api/admin/gtb/${save?"connect":"test"}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base_url,token})});
+  const result=await r.json();
+  if(save){$("gtb-service-token").value="";gtbMessage(`GTB 配对成功。API 版本：${result.version||"未知"}。`);await loadGtbConnection();await loadGalleryState();}
+  else gtbMessage(`连接测试成功。服务：${result.service||"GalleryToCbxWeb"}；API 版本：${result.version||"未知"}。`);
+ }catch(err){gtbMessage(`GTB ${save?"配对":"连接测试"}失败：${err.message||err}`,true)}
+ finally{button.disabled=false}
+}
+$("gtb-test-connection").onclick=()=>submitGtbPairing(false);
+$("gtb-save-connection").onclick=()=>submitGtbPairing(true);
+$("gtb-disconnect").onclick=async()=>{
+ if(!confirm("确定断开 GTB 服务连接？现有下载任务不会被删除。"))return;
+ const button=$("gtb-disconnect");button.disabled=true;
+ try{await api("/api/admin/gtb/disconnect",{method:"POST"});$("gtb-service-token").value="";gtbMessage("GTB 已断开。CB Server 不再使用该 Token。");await loadGtbConnection();}
+ catch(err){gtbMessage(`断开失败：${err.message||err}`,true)}finally{button.disabled=false}
+};
+
 // Gallery import: ComicBox-owned UI connected to the existing GalleryToCbxWeb backend.
 let galleryJobs=[];
 let gallerySettings={saveDir:"/library/ComicBox-Imports",minDelay:2,maxDelay:5,deleteTemp:true,autoResumeMinutes:60};
@@ -296,7 +331,7 @@ const galleryStatusText={queued:"排队中",running:"下载中",waiting:"限流�
 function switchLibraryTab(tab){
  document.querySelectorAll("[data-library-tab]").forEach(b=>b.classList.toggle("active",b.dataset.libraryTab===tab));
  document.querySelectorAll("[data-library-panel]").forEach(p=>p.classList.toggle("active",p.dataset.libraryPanel===tab));
- if(tab==="online")loadGalleryState();
+ if(tab==="online"){loadGtbConnection();loadGalleryState();}
 }
 document.querySelectorAll("[data-library-tab]").forEach(b=>b.onclick=()=>switchLibraryTab(b.dataset.libraryTab));
 function galleryMessage(text,error=false){const el=$("gallery-add-message");if(!el)return;el.textContent=text;el.className="admin-settings-message"+(error?" error":"");}

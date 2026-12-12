@@ -200,6 +200,11 @@ def test_service_status_polling_survives_removal_of_intro_banner():
 def test_gtb_modal_buttons_are_compact_and_hover_tooltip_delay_is_one_second():
     css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
     js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
-    assert 'width:96px;min-width:96px;height:34px' in css
+    assert 'width:88px;min-width:88px;height:32px' in css
     assert '},1000);' in js
     assert '},2000);' not in js
+
+
+def test_gtb_modal_buttons_use_slightly_smaller_dimensions():
+    css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    assert 'width:88px;min-width:88px;height:32px' in css

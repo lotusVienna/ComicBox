@@ -292,6 +292,7 @@ $("admin-library-rows").onclick=async e=>{
 let galleryJobs=[];
 let gallerySettings={saveDir:"/library/ComicBox-Imports",minDelay:2,maxDelay:5,deleteTemp:true,autoResumeMinutes:60};
 let galleryPollTimer=null;
+let galleryServiceConnected=false;
 const galleryStatusText={queued:"排队中",running:"下载中",waiting:"限流等待",paused:"已暂停",done:"已完成",error:"发生错误"};
 function switchLibraryTab(tab){
  document.querySelectorAll("[data-library-tab]").forEach(b=>b.classList.toggle("active",b.dataset.libraryTab===tab));
@@ -314,7 +315,14 @@ function renderGalleryJobs(){
   const fill=document.createElement("span");fill.style.width=(job.total?Math.min(100,Math.round(job.done*100/job.total)):0)+"%";progress.append(fill);
   const meta=document.createElement("div");meta.className="admin-gallery-job-meta";
   const count=document.createElement("span");count.textContent=`${job.done||0} / ${job.total||"?"} 页`;
-  const msg=document.createElement("span");msg.textContent=job.message||"等待处理";
+  const msg=document.createElement("span");
+  const fallbackMessage=job.status==="running"?"GTB 正在执行下载任务。":
+   job.status==="waiting"?"任务正在等待 GTB 继续处理。":
+   job.status==="queued"?"任务已进入 GTB 队列，等待执行。":
+   job.status==="paused"?"任务已暂停，可继续下载。":
+   job.status==="done"?"下载任务已完成。":
+   job.status==="error"?"任务发生错误，请查看 GTB 下载管理页的详细日志。":"GTB 未提供阶段说明。";
+  msg.textContent=job.message||fallbackMessage;
   const actions=document.createElement("div");actions.className="admin-gallery-actions";
   if(job.status==="running"||job.status==="waiting"||job.status==="queued"){const b=document.createElement("button");b.dataset.galleryAction="pause";b.textContent="暂停";actions.append(b);}
   if(job.status==="paused"||job.status==="error"){const b=document.createElement("button");b.dataset.galleryAction="resume";b.textContent="继续";actions.append(b);}
@@ -338,12 +346,14 @@ async function loadGalleryState(){
   $("gallery-setting-delay").textContent=`${gallerySettings.minDelay}–${gallerySettings.maxDelay} 秒`;
   $("gallery-setting-resume").textContent=gallerySettings.autoResumeMinutes?`${gallerySettings.autoResumeMinutes} 分钟` : "手动继续";
   $("gallery-setting-temp").textContent=gallerySettings.deleteTemp?"验证成功后删除":"保留临时文件";
-  $("gallery-service-status").textContent="● 内置导入引擎已连接";
+  galleryServiceConnected=true;
+  const serviceStatus=$("gallery-service-status");if(serviceStatus)serviceStatus.textContent="● 内置导入引擎已连接";
   renderGalleryJobs();
   if(galleryPollTimer)clearTimeout(galleryPollTimer);
   if(galleryJobs.some(x=>["queued","running","waiting"].includes(x.status)))galleryPollTimer=setTimeout(loadGalleryState,2500);
  }catch(err){
-  $("gallery-service-status").textContent="● 内置导入引擎不可用";
+  galleryServiceConnected=false;
+  const serviceStatus=$("gallery-service-status");if(serviceStatus)serviceStatus.textContent="● 内置导入引擎不可用";
   galleryMessage("无法连接 ComicBox 内置画廊引擎："+(err.message||err),true);
   if(galleryPollTimer)clearTimeout(galleryPollTimer);
   galleryPollTimer=setTimeout(loadGalleryState,10000);
@@ -512,20 +522,29 @@ loadLibrary();
 (() => {
  const tab=document.querySelector(".admin-online-tab-tooltip");if(!tab)return;
  let timer=null,tip=null,lastEvent=null;
+ const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text)el.textContent=text;return el;};
  const hide=()=>{if(timer)clearTimeout(timer);timer=null;if(tip){tip.remove();tip=null;}};
  tab.addEventListener("mouseenter",e=>{
   lastEvent=e;
   timer=setTimeout(()=>{
-   tip=document.createElement("div");tip.className="admin-hover-tooltip";
-   tip.textContent=tab.dataset.tooltip||"在线画廊导入";
+   tip=make("div","admin-hover-tooltip admin-online-tooltip-card");
+   const head=make("div","admin-online-tooltip-head");
+   head.append(make("span","admin-online-tooltip-icon","⇩"));
+   const copy=make("div","admin-online-tooltip-copy");
+   copy.append(make("b","","在线画廊导入"));
+   copy.append(make("p","","输入画廊地址，获取作品信息与图片，并打包为 ComicBox CBX 文件。"));
+   const tags=make("div","admin-online-tooltip-tags");
+   ["元数据提取","断点续传","限流等待","CBX 自动打包"].forEach(t=>tags.append(make("span","",t)));
+   copy.append(tags);head.append(copy);
+   tip.append(head,make("span","admin-online-tooltip-status"+(galleryServiceConnected?"":" offline"),galleryServiceConnected?"● 内置导入引擎已连接":"● 正在检查导入服务连接"));
    document.body.appendChild(tip);
-   const x=Math.min((lastEvent?.clientX||e.clientX)+14,window.innerWidth-330);
-   const y=Math.min((lastEvent?.clientY||e.clientY)+18,window.innerHeight-110);
+   const x=Math.min((lastEvent?.clientX||e.clientX)+14,window.innerWidth-365);
+   const y=Math.min((lastEvent?.clientY||e.clientY)+18,window.innerHeight-150);
    tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";
    requestAnimationFrame(()=>tip.classList.add("visible"));
   },2000);
  });
- tab.addEventListener("mousemove",e=>{lastEvent=e;if(tip){const x=Math.min(e.clientX+14,window.innerWidth-330);const y=Math.min(e.clientY+18,window.innerHeight-110);tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";}});
+ tab.addEventListener("mousemove",e=>{lastEvent=e;if(tip){const x=Math.min(e.clientX+14,window.innerWidth-365);const y=Math.min(e.clientY+18,window.innerHeight-150);tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";}});
  tab.addEventListener("mouseleave",hide);
  tab.addEventListener("blur",hide);
 })();

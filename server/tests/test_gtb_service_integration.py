@@ -109,7 +109,7 @@ def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
 
 def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
     html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    assert "gtb-token-v1.4" in html
+    assert "gtb-token-v1.5" in html
 
 
 def test_gallery_state_preserves_gtb_configured_save_directory():
@@ -159,3 +159,39 @@ def test_gallery_queue_shows_idle_message_when_no_download_is_running():
     js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     assert 'id="gallery-queue-activity"' in html
     assert '目前没有下载任务运行，队列处于空闲状态' in js
+
+
+def test_online_intro_card_removed_and_rich_tooltip_replaces_it():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'admin-online-intro' not in html
+    assert 'admin-online-tooltip-card' in js
+    for label in ("在线画廊导入", "元数据提取", "断点续传", "限流等待", "CBX 自动打包"):
+        assert label in js
+    assert '},2000);' in js
+
+
+def test_add_task_status_is_not_an_initial_loading_placeholder():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'id="gallery-add-message" class="admin-settings-message" role="status">正在读取导入服务状态' not in html
+    assert '任务进度和下载状态会显示在下方队列' in html
+
+
+def test_running_job_fallback_message_does_not_say_waiting_for_processing():
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'job.status==="running"?"GTB 正在执行下载任务。"' in js
+    assert 'msg.textContent=job.message||fallbackMessage' in js
+    assert 'job.message||"等待处理"' not in js
+
+
+def test_gtb_modal_fields_and_actions_have_polished_equal_sizing():
+    css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    assert '.admin-gtb-modal .admin-queue-tools button' in css
+    assert 'width:112px;min-width:112px;height:38px' in css
+    assert '.admin-gtb-modal .admin-gallery-settings-grid input:focus' in css
+
+
+def test_service_status_polling_survives_removal_of_intro_banner():
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'const serviceStatus=$("gallery-service-status");if(serviceStatus)serviceStatus.textContent=' in js
+    assert 'let galleryServiceConnected=false;' in js

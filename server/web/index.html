@@ -46,7 +46,7 @@
       <section class="admin-panel-page" data-admin-panel="library">
         <div class="admin-library-tabs" role="tablist" aria-label="漫画库管理功能">
           <button class="admin-library-tab active" data-library-tab="local" type="button">本地漫画库</button>
-          <button class="admin-library-tab admin-online-tab-tooltip" data-library-tab="online" type="button" data-tooltip="通过 GTB 下载核心导入 E-Hentai 画廊，自动提取信息、下载图片并生成 CBX。停留 2 秒显示说明。"><span>⇩</span> 在线画廊导入</button>
+          <button class="admin-library-tab admin-online-tab-tooltip" data-library-tab="online" type="button" data-tooltip="online-gallery-card"><span>⇩</span> 在线画廊导入</button>
         </div>
         <div class="admin-library-subpanel active" data-library-panel="local">
           <div class="admin-library-toolbar">
@@ -78,17 +78,12 @@
           </div>
         </div>
         <div class="admin-library-subpanel" data-library-panel="online">
-          <div class="admin-online-intro">
-            <div class="admin-online-icon">⇩</div>
-            <div class="admin-online-copy"><h2>在线画廊导入</h2><p>输入画廊地址，获取作品信息与图片，并打包为 ComicBox CBX 文件。</p><div class="admin-online-tags"><span>元数据提取</span><span>断点续传</span><span>限流等待</span><span>CBX 自动打包</span></div></div>
-            <span class="admin-preview-pill" id="gallery-service-status">正在连接导入服务…</span>
-          </div>
           <div class="admin-card admin-online-add">
             <div class="admin-card-heading"><div><h2>添加导入任务</h2><p>复用 GalleryToCbxWeb 下载核心，由 ComicBox 后台统一管理任务</p></div><span class="admin-mini-icon">↗</span></div>
             <label class="admin-online-label" for="gallery-url">画廊 URL</label>
             <div class="admin-online-url-row"><input id="gallery-url" type="url" placeholder="粘贴画廊地址，例如 https://e-hentai.org/g/…/…" autocomplete="off"><button id="gallery-add-job" class="admin-action-button primary-action" type="button">＋ 添加任务</button></div>
             <div class="admin-online-hint">当前复用的下载器支持 E-Hentai 画廊页面；ExHentai 和其他站点暂不支持。</div>
-            <div id="gallery-add-message" class="admin-settings-message" role="status">正在读取导入服务状态…</div>
+            <div id="gallery-add-message" class="admin-settings-message" role="status">服务连接正常后，可添加 E-Hentai 画廊 URL；任务进度和下载状态会显示在下方队列。</div>
           </div>
           <div class="admin-online-stats">
             <article class="admin-online-stat"><small>任务总数</small><strong id="gallery-stat-total">—</strong><span>当前队列</span></article>
@@ -173,4 +168,4 @@
     <footer class="admin-picker-footer"><span id="admin-picker-selected">尚未选择目录</span><button id="admin-picker-confirm" class="admin-action-button" type="button" disabled>选择此目录</button></footer>
   </section>
 </div>
-<script src="/app.js?v=gtb-token-v1.4" defer></script></body></html>
+<script src="/app.js?v=gtb-token-v1.5" defer></script></body></html>

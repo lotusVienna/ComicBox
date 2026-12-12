@@ -608,3 +608,54 @@ body.modal-open{overflow:hidden}
 @media(prefers-reduced-motion:reduce){.admin-modal{animation:none}.admin-hover-tooltip{transition:none}}
 
 .admin-queue-activity{display:block;margin-top:5px;color:var(--muted,#9299aa);font-size:11px;line-height:1.5}
+
+
+/* v1.5: compact rich hover card, refined GTB modal form */
+.admin-online-tooltip-card{
+ width:min(340px,calc(100vw - 24px));max-width:340px;padding:13px 14px;
+ border-radius:12px;background:#1d1c2a;border:1px solid rgba(167,145,244,.42);
+}
+.admin-online-tooltip-head{display:flex;align-items:flex-start;gap:11px}
+.admin-online-tooltip-icon{
+ flex:0 0 38px;height:38px;display:flex;align-items:center;justify-content:center;
+ border-radius:10px;background:rgba(139,115,220,.16);border:1px solid rgba(167,145,244,.3);
+ color:#c6b5ff;font-size:23px;
+}
+.admin-online-tooltip-copy{min-width:0}
+.admin-online-tooltip-copy b{display:block;color:#f1efff;font-size:13px;margin:1px 0 4px}
+.admin-online-tooltip-copy p{margin:0;color:#aab0c2;font-size:11px;line-height:1.55}
+.admin-online-tooltip-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.admin-online-tooltip-tags span{
+ padding:3px 7px;border-radius:20px;border:1px solid rgba(148,163,184,.22);
+ color:#c4c6d3;font-size:10px;white-space:nowrap;
+}
+.admin-online-tooltip-status{
+ display:inline-flex;margin:10px 0 0 49px;padding:4px 8px;border-radius:20px;
+ color:#9ce7c1;background:rgba(34,150,94,.16);font-size:10px;
+}
+.admin-gtb-modal .admin-gallery-settings-grid input{
+ min-height:40px;padding:9px 12px;border-radius:9px;
+ border:1px solid rgba(148,163,184,.28);background:#11141c;color:#edf0fa;
+ font-size:13px;outline:none;transition:border-color .16s ease,box-shadow .16s ease,background .16s ease;
+}
+.admin-gtb-modal .admin-gallery-settings-grid input:hover{border-color:rgba(167,145,244,.55)}
+.admin-gtb-modal .admin-gallery-settings-grid input:focus{
+ border-color:#a58cf0;box-shadow:0 0 0 3px rgba(145,119,224,.16);background:#151824;
+}
+.admin-gtb-modal .admin-queue-tools button{
+ box-sizing:border-box;width:112px;min-width:112px;height:38px;
+ display:inline-flex;align-items:center;justify-content:center;padding:0 10px;
+ border-radius:8px;font-size:11px;line-height:1;
+ transition:transform .16s ease,box-shadow .16s ease,background .16s ease,border-color .16s ease;
+}
+.admin-gtb-modal .admin-queue-tools button:hover{transform:translateY(-1px);box-shadow:0 4px 12px rgba(0,0,0,.2)}
+.admin-gtb-modal .admin-queue-tools button:active{transform:translateY(1px) scale(.98);box-shadow:none}
+.admin-gtb-modal .admin-queue-tools button:disabled{opacity:.55;cursor:wait;transform:none;box-shadow:none}
+.admin-gtb-modal .admin-queue-tools button.is-loading::before{
+ content:"";width:11px;height:11px;margin-right:7px;border:2px solid currentColor;
+ border-right-color:transparent;border-radius:50%;animation:gtb-button-spin .7s linear infinite;
+}
+@media(max-width:640px){.admin-online-tooltip-card{max-width:calc(100vw - 24px)}}
+@media(prefers-reduced-motion:reduce){.admin-gtb-modal .admin-queue-tools button{transition:none}}
+
+.admin-online-tooltip-status.offline{color:#f2c58d;background:rgba(180,120,35,.15)}

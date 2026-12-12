@@ -542,7 +542,7 @@ loadLibrary();
    const y=Math.min((lastEvent?.clientY||e.clientY)+18,window.innerHeight-150);
    tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";
    requestAnimationFrame(()=>tip.classList.add("visible"));
-  },2000);
+  },1000);
  });
  tab.addEventListener("mousemove",e=>{lastEvent=e;if(tip){const x=Math.min(e.clientX+14,window.innerWidth-365);const y=Math.min(e.clientY+18,window.innerHeight-150);tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";}});
  tab.addEventListener("mouseleave",hide);

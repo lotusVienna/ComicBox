@@ -109,7 +109,7 @@ def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
 
 def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
     html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    assert "gtb-token-v1.5" in html
+    assert "gtb-token-v1.6" in html
 
 
 def test_gallery_state_preserves_gtb_configured_save_directory():
@@ -150,7 +150,7 @@ def test_online_import_tooltip_and_header_demo_label_removed():
     js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     assert 'data-tooltip=' in html
     assert 'UI 预览 · 暂无实际操作' not in html
-    assert '},2000);' in js
+    assert '},1000);' in js
     assert 'tip.remove()' in js
 
 
@@ -168,7 +168,7 @@ def test_online_intro_card_removed_and_rich_tooltip_replaces_it():
     assert 'admin-online-tooltip-card' in js
     for label in ("在线画廊导入", "元数据提取", "断点续传", "限流等待", "CBX 自动打包"):
         assert label in js
-    assert '},2000);' in js
+    assert '},1000);' in js
 
 
 def test_add_task_status_is_not_an_initial_loading_placeholder():
@@ -195,3 +195,14 @@ def test_service_status_polling_survives_removal_of_intro_banner():
     js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     assert 'const serviceStatus=$("gallery-service-status");if(serviceStatus)serviceStatus.textContent=' in js
     assert 'let galleryServiceConnected=false;' in js
+
+
+def test_gtb_modal_buttons_are_compact_and_equal_sized():
+    css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    assert "width:96px;min-width:96px;height:34px" in css
+
+
+def test_online_import_hover_tooltip_uses_one_second_delay():
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert "},1000);" in js
+    assert "},2000);" not in js

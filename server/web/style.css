@@ -659,3 +659,33 @@ body.modal-open{overflow:hidden}
 @media(prefers-reduced-motion:reduce){.admin-gtb-modal .admin-queue-tools button{transition:none}}
 
 .admin-online-tooltip-status.offline{color:#f2c58d;background:rgba(180,120,35,.15)}
+
+
+/* v1.6.2: GTB modal spacing and fixed admin sidebar */
+.admin-gtb-modal #gtb-connection-message{margin-top:13px}
+.admin-gtb-modal .admin-queue-tools{margin-bottom:0}
+.admin-page{position:relative}
+.admin-sidebar{
+ position:fixed;left:0;top:64px;bottom:0;width:230px;height:auto;min-height:0;
+ overflow-y:auto;overscroll-behavior:contain;z-index:30;
+}
+.admin-main{grid-column:1 / -1;margin-left:230px;min-width:0}
+.admin-sidebar-bottom{
+ position:sticky;bottom:0;margin-top:auto;padding-top:14px;
+ background:#15171e;z-index:2;
+}
+@media(max-width:900px){
+ .admin-sidebar{width:190px}
+ .admin-main{margin-left:190px}
+}
+@media(max-width:700px){
+ .admin-sidebar{position:fixed;top:64px;bottom:0;width:64px;padding:14px 7px}
+ .admin-main{margin-left:64px}
+ .admin-sidebar-brand{justify-content:center;padding:4px 0 18px}
+ .admin-sidebar-brand>div,.admin-nav-label,.admin-nav button:not(.active)::after,
+ .admin-sidebar-bottom small{display:none}
+ .admin-nav button{justify-content:center;font-size:0;padding:12px 4px}
+ .admin-nav button span{font-size:16px}
+ .admin-sidebar-bottom{font-size:0;display:flex;justify-content:center}
+ .admin-sidebar-bottom .admin-online-dot{margin:0}
+}

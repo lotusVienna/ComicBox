@@ -109,7 +109,7 @@ def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
 
 def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
     html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    assert "gtb-token-v1.6" in html
+    assert "gtb-token-v1.6.2" in html
 
 
 def test_gallery_state_preserves_gtb_configured_save_directory():
@@ -208,3 +208,17 @@ def test_gtb_modal_buttons_are_compact_and_hover_tooltip_delay_is_one_second():
 def test_gtb_modal_buttons_use_slightly_smaller_dimensions():
     css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
     assert 'width:88px;min-width:88px;height:32px' in css
+
+
+def test_gtb_saved_token_message_has_spacing_below_actions():
+    css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    assert '.admin-gtb-modal #gtb-connection-message{margin-top:13px}' in css
+
+
+def test_admin_sidebar_is_fixed_and_demo_label_removed():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    css = (Path(__file__).parents[1] / "web" / "style.css").read_text(encoding="utf-8")
+    assert '<small>演示界面</small>' not in html
+    assert '.admin-sidebar{\n position:fixed;left:0;top:64px;bottom:0;' in css
+    assert '.admin-sidebar-bottom{\n position:sticky;bottom:0;' in css
+    assert '.admin-main{grid-column:1 / -1;margin-left:230px;min-width:0}' in css

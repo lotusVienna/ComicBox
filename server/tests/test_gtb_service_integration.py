@@ -1,7 +1,10 @@
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 from app import main
+from app.main import app
 
 
 class FakeResponse:
@@ -23,16 +26,14 @@ class FakeClient:
         self.calls.append((url, headers))
         return FakeResponse()
     async def request(self, method, url, params=None, json=None, headers=None):
-        self.calls.append((method, url, params, json, headers))
+        self.calls.append((method, url, headers))
         return FakeResponse()
 
 
 def test_gtb_pairing_uses_documented_v1_health_endpoint(monkeypatch):
+    FakeClient.calls = []
     monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
-    result = asyncio.run(main.admin_gtb_test({
-        "base_url": "http://gallerytocbx:8781/",
-        "token": "T" * 40,
-    }))
+    result = asyncio.run(main.admin_gtb_test({"base_url": "http://gallerytocbx:8781/", "token": "T" * 40}))
     assert result["valid"] is True
     assert FakeClient.calls[-1] == (
         "http://gallerytocbx:8781/api/v1/health",
@@ -40,38 +41,51 @@ def test_gtb_pairing_uses_documented_v1_health_endpoint(monkeypatch):
     )
 
 
+def test_gtb_pairing_ui_has_password_input_and_never_renders_saved_token():
+    client = TestClient(app)
+    page = client.get("/").text
+    script = client.get("/app.js").text
+    assert 'id="gtb-service-token" type="password"' in page
+    assert 'id="gtb-service-url"' in page
+    assert 'id="gtb-test-connection"' in page
+    assert 'id="gtb-save-connection"' in page
+    assert 'id="gtb-disconnect"' in page
+    assert '"/api/admin/gtb/connection"' in script
+    assert '"/api/admin/gtb/connect"' in script
+    assert '$("gtb-service-token").value=data.token' not in script
+    assert '$("gtb-service-token").value=""' in script
+
+
+def test_gtb_connection_status_does_not_return_token(monkeypatch):
+    monkeypatch.setattr(main.security, "get_gtb_connection", lambda: {
+        "base_url": "http://gallerytocbx:8781", "token": "SECRET" * 8,
+        "connected_at": 1, "last_checked_at": 2, "status": "connected",
+    })
+    result = asyncio.run(main.admin_gtb_connection())
+    assert result["paired"] is True
+    assert "token" not in result
+    assert "SECRET" not in str(result)
+
+
 def test_gallery_requests_require_explicit_saved_pairing(monkeypatch):
     monkeypatch.setattr(main.security, "get_gtb_connection", lambda: None)
-    try:
+    import pytest
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
         asyncio.run(main._gallery_request("GET", "/api/v1/state"))
-    except Exception as exc:
-        assert getattr(exc, "status_code", None) == 503
-        assert "尚未" in str(exc.detail)
-    else:
-        raise AssertionError("unpaired GTB request must fail closed")
+    assert exc.value.status_code == 503
+    assert "配对" in exc.value.detail
 
 
 def test_gallery_request_uses_saved_token_and_v1_route(monkeypatch):
-    FakeClient.calls.clear()
-    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    FakeClient.calls = []
     monkeypatch.setattr(main.security, "get_gtb_connection", lambda: {
         "base_url": "http://gallerytocbx:8781", "token": "S" * 40,
     })
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
     result = asyncio.run(main._gallery_request("GET", "/api/v1/state"))
-    assert result["service"] == "gallerytocbx"
-    method, url, params, payload, headers = FakeClient.calls[-1]
-    assert method == "GET"
-    assert url == "http://gallerytocbx:8781/api/v1/state"
-    assert headers == {"X-GTB-Service-Token": "S" * 40}
-
-
-def test_gtb_pairing_ui_does_not_render_saved_token():
-    html = main.app.openapi()
-    # The browser only gets connection metadata; the credential itself is never
-    # part of the connection-status response schema or UI markup.
-    from pathlib import Path
-    page = (Path(main.__file__).parent.parent / "web" / "index.html").read_text()
-    script = (Path(main.__file__).parent.parent / "web" / "app.js").read_text()
-    assert 'id="gtb-service-token" type="password"' in page
-    assert 'localStorage.setItem("gtb' not in script
-    assert '"/api/admin/gtb/connection"' in script
+    assert result["api_version"] == "1"
+    assert FakeClient.calls[-1] == (
+        "GET", "http://gallerytocbx:8781/api/v1/state",
+        {"X-GTB-Service-Token": "S" * 40},
+    )

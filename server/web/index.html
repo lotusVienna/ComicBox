@@ -83,6 +83,15 @@
             <div class="admin-online-copy"><h2>在线画廊导入</h2><p>输入画廊地址，获取作品信息与图片，并打包为 ComicBox CBX 文件。</p><div class="admin-online-tags"><span>元数据提取</span><span>断点续传</span><span>限流等待</span><span>CBX 自动打包</span></div></div>
             <span class="admin-preview-pill" id="gallery-service-status">正在连接导入服务…</span>
           </div>
+          <div class="admin-card admin-gtb-connection">
+            <div class="admin-card-heading"><div><h2>GTB 服务连接</h2><p>通过服务端 Service Token 安全连接独立 GalleryToCbxWeb 服务</p></div><span class="admin-status-pill" id="gtb-connection-status">读取连接状态…</span></div>
+            <div class="admin-gallery-settings-grid">
+              <label>GTB 服务地址<input id="gtb-service-url" type="url" placeholder="http://gallerytocbx:8781" autocomplete="url"></label>
+              <label>GTB Service Token<input id="gtb-service-token" type="password" placeholder="粘贴 GTB 管理页面生成的 Token" autocomplete="new-password" spellcheck="false"></label>
+            </div>
+            <div class="admin-queue-tools" style="margin-top:12px"><button id="gtb-test-connection" class="admin-action-button" type="button">测试连接</button><button id="gtb-save-connection" class="admin-action-button primary-action" type="button">验证并保存</button><button id="gtb-disconnect" class="admin-quiet-button" type="button">断开连接</button></div>
+            <div id="gtb-connection-message" class="admin-settings-message" role="status" aria-live="polite">Token 只在提交时发送到 CB Server；保存后不会再次显示。</div>
+          </div>
           <div class="admin-card admin-online-add">
             <div class="admin-card-heading"><div><h2>添加导入任务</h2><p>复用 GalleryToCbxWeb 下载核心，由 ComicBox 后台统一管理任务</p></div><span class="admin-mini-icon">↗</span></div>
             <label class="admin-online-label" for="gallery-url">画廊 URL</label>

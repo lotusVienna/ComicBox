@@ -475,6 +475,44 @@ $("admin-save-library-root").onclick=async()=>{
 };
 document.querySelectorAll("[data-copy-setting]").forEach(button=>button.onclick=async()=>{const value=$(button.dataset.copySetting)?.textContent||"";if(!value||value==="—")return;try{await navigator.clipboard.writeText(value);button.textContent="已复制";setTimeout(()=>button.textContent="复制",1200);}catch{button.textContent="复制失败";setTimeout(()=>button.textContent="复制",1200);}});
 
+
+// GTB Service Token pairing: the saved credential is never fetched back into the browser.
+async function loadGtbConnection(){
+ const status=$("gtb-connection-status"),message=$("gtb-connection-message");
+ try{
+  const data=await(await api("/api/admin/gtb/connection")).json();
+  status.textContent=data.paired?"已配对 · "+(data.base_url||""):"尚未配对";
+  $("gtb-service-url").value=data.base_url||"http://gallerytocbx:8781";
+  $("gtb-disconnect").disabled=!data.paired;
+  message.textContent=data.paired?"已保存 Token（出于安全原因不回显）。如需更换，请输入新 Token 后重新配对。":"请输入 GTB 地址和 Service Token，然后测试连接。";
+ }catch(err){status.textContent="状态读取失败";message.textContent="读取 GTB 连接状态失败："+err.message;message.className="admin-settings-message error";}
+}
+async function submitGtbPairing(save){
+ const url=$("gtb-service-url").value.trim(),token=$("gtb-service-token").value;
+ const message=$("gtb-connection-message"),button=$(save?"gtb-save-connection":"gtb-test-connection");
+ if(!url||!token){message.textContent="请填写 GTB 服务地址和 Service Token。";message.className="admin-settings-message error";return;}
+ button.disabled=true;button.textContent=save?"正在验证并保存…":"正在测试…";
+ try{
+  const endpoint=save?"/api/admin/gtb/connect":"/api/admin/gtb/test";
+  const data=await(await api(endpoint,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({base_url:url,token})})).json();
+  message.textContent=save?"GTB Token 验证成功，配对信息已安全保存。":"GTB 连接和 Token 验证成功。";
+  message.className="admin-settings-message success";
+  if(save){$("gtb-service-token").value="";await loadGtbConnection();}
+ }catch(err){message.textContent="GTB 连接失败："+err.message;message.className="admin-settings-message error";}
+ finally{button.disabled=false;button.textContent=save?"验证并保存":"测试连接";}
+}
+$("gtb-test-connection").onclick=()=>submitGtbPairing(false);
+$("gtb-save-connection").onclick=()=>submitGtbPairing(true);
+$("gtb-disconnect").onclick=async()=>{
+ const message=$("gtb-connection-message"),button=$("gtb-disconnect");
+ if(!confirm("确定断开 GTB 配对？现有下载任务数据不会因此删除。"))return;
+ button.disabled=true;
+ try{await api("/api/admin/gtb/disconnect",{method:"POST"});$("gtb-service-token").value="";message.textContent="GTB 已断开配对。";message.className="admin-settings-message success";await loadGtbConnection();}
+ catch(err){message.textContent="断开失败："+err.message;message.className="admin-settings-message error";}
+ finally{button.disabled=false;}
+};
+loadGtbConnection();
+
 // Alpha 1.23: initialize the visible library view state before loading cached or fresh data.
 show("library-view");
 loadLibrary();

@@ -262,13 +262,13 @@ def test_metadata_edit_rejects_mismatched_write_mount(tmp_path, monkeypatch):
     with zipfile.ZipFile(library / "demo.cbx") as archive:
         assert __import__("json").loads(archive.read("manifest.json"))["title"] == "Original title"
 
-def test_admin_login_sets_http_only_cookie():
-    # The first-run password is generated during app initialization in this test process.
-    password = main._INITIAL_ADMIN_PASSWORD
-    assert password
-    response = TestClient(app).post("/api/admin/auth/login", json={"password": password})
+def test_admin_gtb_connection_api_has_no_comicbox_admin_login_gate():
+    # CB Server does not create or require a separate administrator session.
+    response = TestClient(app).get("/api/admin/gtb/connection")
     assert response.status_code == 200
-    cookie = response.headers.get("set-cookie", "")
-    assert "comicbox_admin=" in cookie
-    assert "httponly" in cookie.lower()
+    assert response.json()["paired"] is False
+
+    # The obsolete login endpoints are no longer part of the application.
+    assert TestClient(app).get("/api/admin/auth/status").status_code == 404
+    assert TestClient(app).post("/api/admin/auth/login", json={"password": "anything"}).status_code in (404, 405)
 

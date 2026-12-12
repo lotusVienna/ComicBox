@@ -32,61 +32,10 @@ app.add_middleware(
 )
 
 
-# First-run administrator bootstrap. The temporary password is emitted once at
-# process initialization; persistent admin state prevents regeneration on restart.
-_INITIAL_ADMIN_PASSWORD = security.initialize_admin()
-if _INITIAL_ADMIN_PASSWORD:
-    print("\n========== COMICBOX ADMIN INITIAL PASSWORD (SHOW ONCE) ==========")
-    print(_INITIAL_ADMIN_PASSWORD)
-    print("Log in to the administration area and change this password immediately.")
-    print("===============================================================\n", flush=True)
-
-@app.middleware("http")
-async def protect_admin_api(request, call_next):
-    path = request.url.path
-    if path.startswith("/api/admin/") and not path.startswith("/api/admin/auth/"):
-        status = security.admin_status(request.cookies.get(security.COOKIE_NAME))
-        if not status["authenticated"]:
-            from fastapi.responses import JSONResponse
-            return JSONResponse({"detail": "管理员登录已失效"}, status_code=401)
-        if status["must_change_password"]:
-            from fastapi.responses import JSONResponse
-            return JSONResponse({"detail": "首次登录必须修改管理员密码"}, status_code=403)
-    return await call_next(request)
-
-@app.get("/api/admin/auth/status")
-async def admin_auth_status(request: Request):
-    return security.admin_status(request.cookies.get(security.COOKIE_NAME))
-
-@app.post("/api/admin/auth/login")
-async def admin_auth_login(payload: dict, request: Request):
-    password = str(payload.get("password", ""))
-    token = security.login(password)
-    if not token:
-        raise HTTPException(status_code=401, detail="管理员密码不正确")
-    from fastapi.responses import JSONResponse
-    response = JSONResponse(security.admin_status(token))
-    response.set_cookie(security.COOKIE_NAME, token, httponly=True, secure=(request.url.scheme == "https"),
-                        samesite="strict", max_age=security.SESSION_TTL, path="/")
-    return response
-
-@app.post("/api/admin/auth/logout")
-async def admin_auth_logout(request: Request):
-    security.logout(request.cookies.get(security.COOKIE_NAME))
-    from fastapi.responses import JSONResponse
-    response = JSONResponse({"ok": True})
-    response.delete_cookie(security.COOKIE_NAME, path="/", samesite="strict")
-    return response
-
-@app.post("/api/admin/auth/change-password")
-async def admin_auth_change_password(payload: dict, request: Request):
-    try:
-        security.change_password(str(payload.get("current_password", "")),
-                                 str(payload.get("new_password", "")))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    security.logout(request.cookies.get(security.COOKIE_NAME))
-    return {"ok": True, "login_required": True}
+# GTB connection management is intentionally not protected by a separate
+# ComicBox administrator-login system. Deployment/network access controls are
+# responsible for restricting this administration UI; GTB Service Token remains
+# encrypted at rest and is never returned to the browser.
 
 @app.get("/api/admin/gtb/connection")
 async def admin_gtb_connection():
@@ -108,13 +57,13 @@ async def admin_gtb_test(payload: dict):
         raise HTTPException(status_code=400, detail="GTB Token 至少需要 32 个字符")
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
-            response = await client.get(url + "/api/v1/health",
+            response = await client.get(url + "/api/service/health",
                                         headers={"X-GTB-Service-Token": token})
         if response.status_code != 200:
             raise HTTPException(status_code=502, detail=f"GTB 认证或健康检查失败：HTTP {response.status_code}")
         data = response.json()
         return {"valid": True, "service": data.get("service", "gallerytocbx"),
-                "version": data.get("api_version", data.get("version", "unknown"))}
+                "version": data.get("api_version", "unknown")}
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"无法连接 GTB：{exc}") from exc
 
@@ -132,6 +81,7 @@ async def admin_gtb_disconnect():
 
 # GTB is a separate private service. CBWeb is the only browser-facing UI.
 _GALLERY_URL = os.environ.get("COMICBOX_GTB_URL", "http://gtb:8781").rstrip("/")
+_GALLERY_TOKEN = os.environ.get("COMICBOX_GTB_SERVICE_TOKEN", "")
 _GALLERY_STAGING_ROOT = Path(os.environ.get("COMICBOX_GALLERY_STAGING_ROOT", "/staging")).expanduser()
 _GALLERY_IMPORT_ROOT = Path(os.environ.get("COMICBOX_GALLERY_IMPORT_ROOT", "/imports")).expanduser()
 _gallery_client_timeout = httpx.Timeout(30.0, connect=5.0)
@@ -180,12 +130,10 @@ def _file_sha256(path: Path) -> str:
 
 async def _gallery_request(method: str, path: str, *, params=None, payload=None):
     saved = security.get_gtb_connection()
-    if not saved:
-        raise HTTPException(status_code=503, detail="尚未在 CB Server 管理页面完成 GTB 配对")
-    token = saved["token"]
-    base_url = saved["base_url"]
+    token = saved["token"] if saved else _GALLERY_TOKEN
+    base_url = saved["base_url"] if saved else _GALLERY_URL
     if len(token) < 32:
-        raise HTTPException(status_code=503, detail="已保存的 GTB Token 无效，请重新配对")
+        raise HTTPException(status_code=503, detail="CBWeb 与 GTB 的服务间 Token 尚未配置")
     try:
         async with httpx.AsyncClient(timeout=_gallery_client_timeout) as client:
             response = await client.request(
@@ -237,7 +185,7 @@ def _promote_gallery_output(output_path: str) -> str | None:
 
 @app.get("/api/admin/gallery/state")
 async def gallery_state():
-    data = await _gallery_request("GET", "/api/v1/state")
+    data = await _gallery_request("GET", "/api/state")
     data["settings"]["saveDir"] = _sidecar_to_gallery(data["settings"].get("saveDir"))
     data["dataDir"] = str(_gallery_root())
     for job in data.get("jobs", []):
@@ -272,13 +220,13 @@ async def gallery_add_job(payload: GalleryJobRequest):
     if not __import__("re").fullmatch(r"https?://(?:www\.)?e-hentai\.org/g/\d+/[0-9a-f]+/?(?:\?.*)?", payload.url.strip(), __import__("re").I):
         raise HTTPException(status_code=400, detail="目前只支持 E-Hentai 画廊地址")
     _gallery_root()  # Fail early when the dedicated writable target is not mounted.
-    return await _gallery_request("POST", "/api/v1/jobs", payload={"url": payload.url.strip()})
+    return await _gallery_request("POST", "/api/jobs", payload={"url": payload.url.strip()})
 
 @app.post("/api/admin/gallery/jobs/{job_id}/{action}")
 async def gallery_job_action(job_id: str, action: str):
     if action not in {"pause", "resume", "remove"}:
         raise HTTPException(status_code=400, detail="不支持的任务操作")
-    return await _gallery_request("POST", f"/api/v1/jobs/{job_id}/{action}")
+    return await _gallery_request("POST", f"/api/jobs/{job_id}/{action}")
 
 @app.post("/api/admin/gallery/settings")
 async def gallery_save_settings(payload: GallerySettingsRequest):
@@ -287,7 +235,7 @@ async def gallery_save_settings(payload: GallerySettingsRequest):
         raise HTTPException(status_code=400, detail="最大等待时间不能小于最小等待时间")
     body = payload.model_dump()
     body["saveDir"] = sidecar_path
-    result = await _gallery_request("POST", "/api/v1/settings", payload=body)
+    result = await _gallery_request("POST", "/api/settings", payload=body)
     result["saveDir"] = str(resolved)
     return result
 

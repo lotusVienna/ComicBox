@@ -109,7 +109,7 @@ def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
 
 def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
     html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    assert "gtb-token-v1.6.2" in html
+    assert "gtb-token-v1.7" in html
 
 
 def test_gallery_state_preserves_gtb_configured_save_directory():
@@ -222,3 +222,24 @@ def test_admin_sidebar_is_fixed_and_demo_label_removed():
     assert '.admin-sidebar{\n position:fixed;left:0;top:64px;bottom:0;' in css
     assert '.admin-sidebar-bottom{\n position:sticky;bottom:0;' in css
     assert '.admin-main{grid-column:1 / -1;margin-left:230px;min-width:0}' in css
+
+
+def test_library_table_removes_view_action_and_adds_page_size_choices():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'id="admin-library-page-size"' in html
+    for value in ('value="30"', 'value="50"', 'value="100"'):
+        assert value in html
+    assert 'id="admin-library-prev"' in html
+    assert 'id="admin-library-next"' in html
+    assert 'button.textContent="查看"' not in js
+    assert 'button.textContent="编辑信息"' not in js
+    assert 'edit.textContent="编辑信息"' in js
+
+
+def test_library_pagination_slices_current_page_and_resets_after_filter_change():
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'items.slice(start,start+adminLibraryPageSize)' in js
+    assert 'adminLibraryPageSize=Number(e.target.value)||30;adminLibraryPage=1' in js
+    assert 'adminLibraryPage++' in js
+    assert 'adminLibraryPage--' in js

@@ -109,7 +109,7 @@ def test_gtb_pairing_buttons_share_dimensions_and_feedback_styles():
 
 def test_gtb_pairing_scripts_use_cache_busted_v121_asset():
     html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
-    assert "gtb-token-v1.3" in html
+    assert "gtb-token-v1.4" in html
 
 
 def test_gallery_state_preserves_gtb_configured_save_directory():
@@ -133,3 +133,29 @@ def test_gallery_output_path_is_not_sent_from_browser_on_job_creation():
     app_js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
     assert 'body:JSON.stringify({url})' in app_js
     assert 'gallery-output-path' not in app_js
+
+
+def test_gtb_connection_is_in_modal_not_inline_with_download_controls():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    assert 'id="open-gtb-settings"' in html
+    assert 'id="gtb-settings-modal"' in html
+    assert html.index('id="gtb-settings-modal"') < html.index('id="gtb-service-url"')
+    assert html.index('id="gallery-url"') < html.index('id="open-gtb-settings"')
+    assert html.count('id="gtb-service-url"') == 1
+    assert html.count('id="gtb-connection-status"') == 1
+
+
+def test_online_import_tooltip_and_header_demo_label_removed():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'data-tooltip=' in html
+    assert 'UI 预览 · 暂无实际操作' not in html
+    assert '},2000);' in js
+    assert 'tip.remove()' in js
+
+
+def test_gallery_queue_shows_idle_message_when_no_download_is_running():
+    html = (Path(__file__).parents[1] / "web" / "index.html").read_text(encoding="utf-8")
+    js = (Path(__file__).parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert 'id="gallery-queue-activity"' in html
+    assert '目前没有下载任务运行，队列处于空闲状态' in js

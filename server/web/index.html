@@ -29,7 +29,7 @@
     <div class="admin-sidebar-bottom"><span class="admin-online-dot"></span>服务运行中 <small>演示界面</small></div>
   </aside>
   <section class="admin-main">
-    <header class="admin-header"><div><div class="admin-breadcrumb">COMICBOX <span>/</span> ADMIN</div><h1 id="admin-page-title">仪表盘</h1><p id="admin-page-description">漫画库与服务运行情况总览</p></div><div class="admin-header-actions"><span class="admin-demo-tag">UI 预览 · 暂无实际操作</span></div></header>
+    <header class="admin-header"><div><div class="admin-breadcrumb">COMICBOX <span>/</span> ADMIN</div><h1 id="admin-page-title">仪表盘</h1><p id="admin-page-description">漫画库与服务运行情况总览</p></div><div class="admin-header-actions"></div></header>
     <div class="admin-content">
       <section class="admin-panel-page active" data-admin-panel="dashboard">
         <div class="admin-stat-grid">
@@ -46,7 +46,7 @@
       <section class="admin-panel-page" data-admin-panel="library">
         <div class="admin-library-tabs" role="tablist" aria-label="漫画库管理功能">
           <button class="admin-library-tab active" data-library-tab="local" type="button">本地漫画库</button>
-          <button class="admin-library-tab" data-library-tab="online" type="button"><span>⇩</span> 在线画廊导入</button>
+          <button class="admin-library-tab admin-online-tab-tooltip" data-library-tab="online" type="button" data-tooltip="通过 GTB 下载核心导入 E-Hentai 画廊，自动提取信息、下载图片并生成 CBX。停留 2 秒显示说明。"><span>⇩</span> 在线画廊导入</button>
         </div>
         <div class="admin-library-subpanel active" data-library-panel="local">
           <div class="admin-library-toolbar">
@@ -83,15 +83,6 @@
             <div class="admin-online-copy"><h2>在线画廊导入</h2><p>输入画廊地址，获取作品信息与图片，并打包为 ComicBox CBX 文件。</p><div class="admin-online-tags"><span>元数据提取</span><span>断点续传</span><span>限流等待</span><span>CBX 自动打包</span></div></div>
             <span class="admin-preview-pill" id="gallery-service-status">正在连接导入服务…</span>
           </div>
-          <div class="admin-card admin-gtb-connection">
-            <div class="admin-card-heading"><div><h2>GTB 服务连接</h2><p>通过服务端 Service Token 安全连接独立 GalleryToCbxWeb 服务</p></div><span class="admin-status-pill" id="gtb-connection-status">读取连接状态…</span></div>
-            <div class="admin-gallery-settings-grid">
-              <label>GTB 服务地址<input id="gtb-service-url" type="url" placeholder="http://gallerytocbx:8781" autocomplete="url"></label>
-              <label>GTB Service Token<input id="gtb-service-token" type="password" placeholder="粘贴 GTB 管理页面生成的 Token" autocomplete="new-password" spellcheck="false"></label>
-            </div>
-            <div class="admin-queue-tools" style="margin-top:12px"><button id="gtb-test-connection" class="admin-action-button" type="button">测试连接</button><button id="gtb-save-connection" class="admin-action-button primary-action" type="button">验证并保存</button><button id="gtb-disconnect" class="admin-quiet-button" type="button">断开连接</button></div>
-            <div id="gtb-connection-message" class="admin-settings-message" role="status" aria-live="polite">Token 只在提交时发送到 CB Server；保存后不会再次显示。</div>
-          </div>
           <div class="admin-card admin-online-add">
             <div class="admin-card-heading"><div><h2>添加导入任务</h2><p>复用 GalleryToCbxWeb 下载核心，由 ComicBox 后台统一管理任务</p></div><span class="admin-mini-icon">↗</span></div>
             <label class="admin-online-label" for="gallery-url">画廊 URL</label>
@@ -106,7 +97,7 @@
             <article class="admin-online-stat"><small>异常 / 暂停</small><strong id="gallery-stat-paused">—</strong><span>可稍后继续</span></article>
           </div>
           <div class="admin-card admin-gallery-queue">
-            <div class="admin-card-heading"><div><h2>导入任务队列</h2><p>下载进度与任务状态（实时服务端数据）</p></div><div class="admin-queue-tools"><span class="admin-status-pill">● 单任务执行</span><button id="gallery-clear-done" class="admin-quiet-button" type="button">清除已完成</button></div></div>
+            <div class="admin-card-heading"><div><h2>导入任务队列</h2><p>下载进度与任务状态（实时服务端数据）</p><small id="gallery-queue-activity" class="admin-queue-activity">正在读取任务状态…</small></div><div class="admin-queue-tools"><span class="admin-status-pill">● 单任务执行</span><button id="gallery-clear-done" class="admin-quiet-button" type="button">清除已完成</button></div></div>
             <div id="gallery-job-list" class="admin-gallery-job-list"><p class="admin-muted">正在读取任务队列…</p></div>
           </div>
           <div class="admin-card admin-gallery-settings">
@@ -117,10 +108,23 @@
               <div><b>限流后自动继续</b><small>GTB 设置的限流自动恢复时间</small><code id="gallery-setting-resume">读取中…</code></div>
               <div><b>临时文件</b><small>GTB 设置的临时文件处理策略</small><code id="gallery-setting-temp">读取中…</code></div>
             </div>
+            <div class="admin-gallery-settings-actions"><button id="open-gtb-settings" class="admin-action-button" type="button">⚙ GTB 服务连接</button></div>
             
           </div>
         </div>
       </section>
+        <div id="gtb-settings-modal" class="admin-modal-backdrop" hidden>
+          <section class="admin-modal admin-gtb-modal" role="dialog" aria-modal="true" aria-labelledby="gtb-modal-title">
+            <div class="admin-card-heading"><div><h2 id="gtb-modal-title">GTB 服务连接</h2><p>通过服务端 Service Token 安全连接独立 GalleryToCbxWeb 服务</p></div><button id="close-gtb-settings" class="admin-quiet-button" type="button" aria-label="关闭">✕</button></div>
+            <div class="admin-gallery-settings-grid">
+              <label>GTB 服务地址<input id="gtb-service-url" type="url" placeholder="http://gallerytocbx:8781" autocomplete="url"></label>
+              <label>GTB Service Token<input id="gtb-service-token" type="password" placeholder="粘贴 GTB 管理页面生成的 Token" autocomplete="new-password" spellcheck="false"></label>
+            </div>
+            <div class="admin-queue-tools" style="margin-top:12px"><button id="gtb-test-connection" class="admin-action-button" type="button">测试连接</button><button id="gtb-save-connection" class="admin-action-button primary-action" type="button">验证并保存</button><button id="gtb-disconnect" class="admin-quiet-button" type="button">断开连接</button></div>
+            <div id="gtb-connection-message" class="admin-settings-message" role="status" aria-live="polite">Token 只在提交时发送到 CB Server；保存后不会再次显示。</div>
+            <div class="admin-modal-footer"><span class="admin-status-pill" id="gtb-connection-status">读取连接状态…</span></div>
+          </section>
+        </div>
       <section class="admin-panel-page" data-admin-panel="folders"><div class="admin-card"><div class="admin-card-heading"><div><h2>目录结构</h2><p>漫画库目录概览（演示数据）</p></div><span class="admin-muted">42 个目录</span></div><div class="admin-folder-list"><div>📁 <b>漫画</b><span>628 部</span></div><div>📁 <b>画集</b><span>312 部</span></div><div>📁 <b>同人志</b><span>246 部</span></div><div>📁 <b>其他</b><span>100 部</span></div></div></div></section>
       <section class="admin-panel-page" data-admin-panel="scan"><div class="admin-card"><div class="admin-card-heading"><div><h2>扫描任务</h2><p>索引任务与扫描历史</p></div><span class="admin-status-pill">● 空闲</span></div><div class="scan-summary"><div><strong>1,286</strong><small>已索引</small></div><div><strong>0</strong><small>待处理</small></div><div><strong>0</strong><small>错误</small></div></div><div class="admin-placeholder"><b>暂无正在运行的扫描任务</b><p>扫描控制按钮将在后续功能开发阶段接入。</p></div></div></section>
       <section class="admin-panel-page" data-admin-panel="database"><div class="admin-card"><h2>数据库状态</h2><p class="admin-muted">数据库连接与容量信息（演示内容）</p><dl class="admin-info-list"><div><dt>数据库类型</dt><dd>SQLite</dd></div><div><dt>连接状态</dt><dd class="good-text">正常（示例）</dd></div><div><dt>数据库文件</dt><dd>/data/comicbox-server.sqlite3</dd></div><div><dt>备份状态</dt><dd>尚未接入</dd></div></dl></div></section>
@@ -169,4 +173,4 @@
     <footer class="admin-picker-footer"><span id="admin-picker-selected">尚未选择目录</span><button id="admin-picker-confirm" class="admin-action-button" type="button" disabled>选择此目录</button></footer>
   </section>
 </div>
-<script src="/app.js?v=gtb-token-v1.3" defer></script></body></html>
+<script src="/app.js?v=gtb-token-v1.4" defer></script></body></html>

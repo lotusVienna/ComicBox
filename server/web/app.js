@@ -302,7 +302,7 @@ document.querySelectorAll("[data-library-tab]").forEach(b=>b.onclick=()=>switchL
 function galleryMessage(text,error=false){const el=$("gallery-add-message");if(!el)return;el.textContent=text;el.className="admin-settings-message"+(error?" error":"");}
 function renderGalleryJobs(){
  const list=$("gallery-job-list");if(!list)return;list.replaceChildren();
- if(!galleryJobs.length){const p=document.createElement("p");p.className="admin-muted";p.textContent="当前没有导入任务。粘贴 E-Hentai 画廊 URL 后添加任务。";list.append(p);}
+ if(!galleryJobs.length){const p=document.createElement("p");p.className="admin-muted";p.textContent="当前没有下载任务运行。下载队列处于空闲状态；粘贴 E-Hentai 画廊 URL 并点击「添加任务」即可开始。";list.append(p);}
  galleryJobs.forEach(job=>{
   const card=document.createElement("article");card.className="admin-gallery-job";card.dataset.jobId=job.id;
   const top=document.createElement("div");top.className="admin-gallery-job-top";
@@ -325,6 +325,10 @@ function renderGalleryJobs(){
  $("gallery-stat-running").textContent=galleryJobs.filter(x=>x.status==="running"||x.status==="waiting").length;
  $("gallery-stat-done").textContent=galleryJobs.filter(x=>x.status==="done").length;
  $("gallery-stat-paused").textContent=galleryJobs.filter(x=>["paused","queued","error"].includes(x.status)).length;
+ const active=galleryJobs.some(x=>["running","waiting"].includes(x.status));
+ const queued=galleryJobs.some(x=>x.status==="queued");
+ const activity=$("gallery-queue-activity");
+ if(activity)activity.textContent=active?"有下载任务正在运行。":queued?"当前没有正在下载的任务，队列中有待处理任务。":"目前没有下载任务运行，队列处于空闲状态；可在上方添加画廊 URL 开始下载。";
 }
 async function loadGalleryState(){
  try{
@@ -482,6 +486,12 @@ async function submitGtbPairing(save){
  }catch(err){message.textContent="GTB 连接失败："+err.message;message.className="admin-settings-message error";}
  finally{button.disabled=false;button.classList.remove("is-loading");button.textContent=save?"验证并保存":"测试连接";}
 }
+
+const gtbModal=$("gtb-settings-modal");
+$("open-gtb-settings").onclick=async()=>{gtbModal.hidden=false;document.body.classList.add("modal-open");await loadGtbConnection();$("gtb-service-url").focus();};
+$("close-gtb-settings").onclick=()=>{gtbModal.hidden=true;document.body.classList.remove("modal-open");};
+gtbModal.addEventListener("click",e=>{if(e.target===gtbModal){gtbModal.hidden=true;document.body.classList.remove("modal-open");}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!gtbModal.hidden){gtbModal.hidden=true;document.body.classList.remove("modal-open");}});
 $("gtb-test-connection").onclick=()=>submitGtbPairing(false);
 $("gtb-save-connection").onclick=()=>submitGtbPairing(true);
 $("gtb-disconnect").onclick=async()=>{
@@ -497,3 +507,25 @@ loadGtbConnection().then(()=>loadGalleryState()).catch(()=>{});
 // Alpha 1.23: initialize the visible library view state before loading cached or fresh data.
 show("library-view");
 loadLibrary();
+
+
+(() => {
+ const tab=document.querySelector(".admin-online-tab-tooltip");if(!tab)return;
+ let timer=null,tip=null,lastEvent=null;
+ const hide=()=>{if(timer)clearTimeout(timer);timer=null;if(tip){tip.remove();tip=null;}};
+ tab.addEventListener("mouseenter",e=>{
+  lastEvent=e;
+  timer=setTimeout(()=>{
+   tip=document.createElement("div");tip.className="admin-hover-tooltip";
+   tip.textContent=tab.dataset.tooltip||"在线画廊导入";
+   document.body.appendChild(tip);
+   const x=Math.min((lastEvent?.clientX||e.clientX)+14,window.innerWidth-330);
+   const y=Math.min((lastEvent?.clientY||e.clientY)+18,window.innerHeight-110);
+   tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";
+   requestAnimationFrame(()=>tip.classList.add("visible"));
+  },2000);
+ });
+ tab.addEventListener("mousemove",e=>{lastEvent=e;if(tip){const x=Math.min(e.clientX+14,window.innerWidth-330);const y=Math.min(e.clientY+18,window.innerHeight-110);tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";}});
+ tab.addEventListener("mouseleave",hide);
+ tab.addEventListener("blur",hide);
+})();

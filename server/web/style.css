@@ -567,3 +567,44 @@ body.drawer-open{overflow:hidden}
 @media(max-width:700px){
  .admin-gallery-settings .admin-gallery-settings-grid{grid-template-columns:1fr}
 }
+
+
+/* v1.4: move GTB pairing into a dedicated settings modal */
+.admin-gallery-settings-actions{display:flex;justify-content:flex-end;margin-top:16px;padding-top:13px;border-top:1px solid rgba(148,163,184,.14)}
+.admin-gallery-settings-actions button{min-width:160px}
+.admin-modal-backdrop{
+ position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;
+ padding:20px;background:rgba(5,7,13,.72);backdrop-filter:blur(7px);
+}
+.admin-modal-backdrop[hidden]{display:none}
+.admin-modal{
+ width:min(680px,100%);max-height:min(86vh,760px);overflow:auto;
+ padding:22px;border:1px solid rgba(157,139,230,.28);border-radius:16px;
+ background:var(--card-bg,#1b1d27);box-shadow:0 24px 80px rgba(0,0,0,.5);
+ animation:gtb-modal-in .18s ease-out;
+}
+.admin-gtb-modal .admin-card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+.admin-gtb-modal .admin-gallery-settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+.admin-gtb-modal .admin-gallery-settings-grid label{display:flex;flex-direction:column;gap:8px;min-width:0}
+.admin-gtb-modal input{width:100%;min-width:0;box-sizing:border-box}
+.admin-gtb-modal .admin-queue-tools{display:flex;gap:10px;flex-wrap:wrap}
+.admin-gtb-modal .admin-modal-footer{display:flex;justify-content:flex-end;margin-top:14px}
+body.modal-open{overflow:hidden}
+@keyframes gtb-modal-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+.admin-hover-tooltip{
+ position:fixed;z-index:11000;max-width:300px;padding:10px 12px;border-radius:9px;
+ color:#e8e7f2;background:#242235;border:1px solid rgba(167,145,244,.42);
+ box-shadow:0 10px 30px rgba(0,0,0,.38);font-size:12px;line-height:1.55;
+ opacity:0;transform:translateY(4px);pointer-events:none;transition:opacity .15s ease,transform .15s ease;
+}
+.admin-hover-tooltip.visible{opacity:1;transform:translateY(0)}
+.admin-online-tab-tooltip{cursor:help}
+@media(max-width:640px){
+ .admin-modal-backdrop{padding:10px}
+ .admin-modal{padding:16px}
+ .admin-gtb-modal .admin-gallery-settings-grid{grid-template-columns:1fr}
+ .admin-gtb-modal .admin-queue-tools button{flex:1}
+}
+@media(prefers-reduced-motion:reduce){.admin-modal{animation:none}.admin-hover-tooltip{transition:none}}
+
+.admin-queue-activity{display:block;margin-top:5px;color:var(--muted,#9299aa);font-size:11px;line-height:1.5}
